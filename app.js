@@ -82,7 +82,7 @@ function notify(message) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
 }
 
-async function mutate(change, success, afterSave) {
+async function mutate(change, success, afterSave, onError = notify) {
   if (!writable) return notify('本機儲存無法使用。');
   if (busy) return;
   busy = true;
@@ -102,7 +102,7 @@ async function mutate(change, success, afterSave) {
     afterSave?.();
     if (success) notify(success);
   } catch (error) {
-    notify(error.message);
+    onError(error.message);
     try { state = readState(); } catch { /* Keep the last readable state. */ }
   } finally {
     busy = false;
@@ -114,37 +114,38 @@ function parts(product) {
   return product.type === 'bundle' ? product.recipe : [{ id: product.id, quantity: 1 }];
 }
 
-function available(product, products, reserved = new Map()) {
-  if (!product || product.archived) return 0;
-  return Math.max(0, Math.min(...parts(product).map(({ id, quantity }) => {
+function sellable(item, products) {
+  return item && !item.archived && parts(item).every(({ id }) => {
     const component = productBy(products, id);
-    return component && !component.archived ? Math.floor((component.stock - (reserved.get(id) || 0)) / quantity) : 0;
-  })));
+    return component?.type === 'single' && !component.archived;
+  });
+}
+
+function bookStock(item, products) {
+  if (item.type === 'single') return item.stock;
+  return Math.max(0, Math.min(...item.recipe.map(({ id, quantity }) =>
+    Math.floor(productBy(products, id).stock / quantity))));
 }
 
 function order(products) {
   const lines = [];
-  const reserved = new Map();
+  const stockUsed = new Map();
   let valid = true;
   for (const [id, quantity] of cart) {
     const item = productBy(products, id);
-    if (!item || item.archived) valid = false;
+    if (!sellable(item, products)) valid = false;
     if (!item) continue;
     lines.push({ item, quantity });
     for (const component of parts(item)) {
-      reserved.set(component.id, (reserved.get(component.id) || 0) + component.quantity * quantity);
+      stockUsed.set(component.id, (stockUsed.get(component.id) || 0) + component.quantity * quantity);
     }
   }
-  for (const [id, quantity] of reserved) {
-    const item = productBy(products, id);
-    if (!item || item.archived || item.stock < quantity) valid = false;
-  }
-  return { lines, reserved, valid, count: sum([...cart.values()]), total: sum(lines.map(({ item, quantity }) => item.price * quantity)) };
+  return { lines, stockUsed, valid, count: sum([...cart.values()]), total: sum(lines.map(({ item, quantity }) => item.price * quantity)) };
 }
 
 function adjustCart(id, delta) {
   const current = cart.get(id) || 0;
-  if (delta > 0 && !available(productBy(state.products, id), state.products, order(state.products).reserved)) return;
+  if (delta > 0 && !sellable(productBy(state.products, id), state.products)) return;
   if (current + delta > 0) cart.set(id, current + delta);
   else cart.delete(id);
   if (!cart.size) byId('cash').value = '';
@@ -187,11 +188,13 @@ function renderPOS() {
         'data-focus-key': 'filter-' + category, onclick: () => { filter = category; renderPOS(); } }, category || '全部')));
     byId('product-count').textContent = shown.length + ' 項商品';
     byId('products').replaceChildren(...shown.map((item) => {
-      const stock = available(item, state.products);
-      const addable = available(item, state.products, current.reserved);
+      const addable = sellable(item, state.products);
+      const stock = addable ? bookStock(item, state.products) : 0;
+      const unit = item.type === 'bundle' ? ' 組' : ' 件';
+      const stockLabel = !addable ? '商品需更新' : '帳面 ' + number.format(stock) + unit;
       const quantity = cart.get(item.id) || 0;
       const add = el('button', { class: 'product-main', type: 'button', disabled: !addable, 'data-focus-key': 'add-' + item.id,
-        'aria-label': item.name + '，' + money(item.price) + '，' + (stock ? '庫存 ' + stock : '完售'),
+        'aria-label': item.name + '，' + money(item.price) + '，' + stockLabel,
         onclick: () => adjustCart(item.id, 1) },
       photo(item, 'product-photo'), el('div', { class: 'product-info' },
         el('span', { class: 'category' }, item.category), el('strong', { class: 'product-name' }, item.name),
@@ -200,9 +203,15 @@ function renderPOS() {
       const minus = focusKey(button(null, () => adjustCart(item.id, -1), 'icon-button subtract', 'minus'), 'remove-' + item.id);
       minus.setAttribute('aria-label', '減少一件 ' + item.name);
       minus.disabled = !quantity;
-      const badge = stock ? (addable ? '剩 ' + stock + (item.type === 'bundle' ? ' 組' : ' 件') : '可用庫存已選完') : '完售';
-      return el('article', { class: 'product' + (stock ? '' : ' sold') + (quantity ? ' picked' : '') },
-        add, el('span', { class: 'stock-badge' + (!stock ? ' soldout' : stock <= 5 || !addable ? ' low' : '') }, badge), minus);
+      const loss = item.type === 'single' && focusKey(button('標記損耗／樣品 (−1)',
+        () => markLoss(item.id), 'loss-button'), 'loss-' + item.id);
+      if (loss) {
+        loss.disabled = !writable;
+        loss.setAttribute('aria-label', item.name + '，標記損耗或樣品，庫存減一');
+      }
+      const badge = addable && stock <= 0 ? stockLabel + ' · 備品' : stockLabel;
+      return el('article', { class: 'product' + (quantity ? ' picked' : '') },
+        add, el('span', { class: 'stock-badge' + (stock <= 0 ? ' uncounted' : stock <= 5 ? ' low' : '') }, badge), minus, loss);
     }));
     if (!shown.length) byId('products').append(empty('package-open', '此分類暫無商品'));
     byId('cart-count').textContent = current.count;
@@ -212,7 +221,7 @@ function renderPOS() {
       const plus = focusKey(button(null, () => adjustCart(item.id, 1), 'icon-button', 'plus'), 'cart-plus-' + item.id);
       minus.setAttribute('aria-label', '減少一件 ' + item.name);
       plus.setAttribute('aria-label', '增加一件 ' + item.name);
-      plus.disabled = !available(item, state.products, current.reserved);
+      plus.disabled = !sellable(item, state.products);
       return el('div', { class: 'cart-line' }, el('div', {}, el('strong', {}, item.name), el('small', {}, money(item.price * quantity))),
         el('div', { class: 'stepper' }, minus, el('span', {}, quantity), plus));
     }));
@@ -235,7 +244,7 @@ function renderCash(current = order(state.products)) {
   byId('change-label').textContent = short ? '收現不足' : '應找零';
   byId('change').textContent = money(current.count && input.value !== '' ? Math.abs(received - current.total) : 0);
   byId('cart-warning').hidden = !warning;
-  byId('cart-warning').textContent = warning ? '庫存已變動。請調整購物車後再結帳。' : '';
+  byId('cart-warning').textContent = warning ? '購物車含已移除或需更新的商品。請調整品項後再結帳。' : '';
   byId('pay').disabled = !writable || busy || !current.count || !current.valid || input.value === '' || short;
   $('#cash-presets').querySelectorAll('button').forEach((preset) => { preset.disabled = !current.count; });
 }
@@ -300,55 +309,168 @@ byId('pay').onclick = () => {
   mutate((next) => {
     const current = order(next.products);
     if (!current.count || !current.valid || snapshot(current) !== snapshot(before) || cash < current.total) {
-      throw new Error('商品、價格或庫存已變動，請確認後再結帳。');
+      throw new Error('商品、價格或套組內容已變動，請確認後再結帳。');
     }
     const lines = current.lines.map(({ item, quantity }) => ({
       id: item.id, name: item.name, price: item.price, quantity,
       components: allocate(item, quantity, next.products),
     }));
-    for (const [id, quantity] of current.reserved) productBy(next.products, id).stock -= quantity;
+    for (const [id, quantity] of current.stockUsed) productBy(next.products, id).stock -= quantity;
     next.sales.unshift({ id: uid(), at: new Date().toISOString(), cash, total: current.total, lines });
   }, '結帳完成，應找零 ' + money(cash - before.total), clearCart);
 };
 
-function stockChange(id, update) {
+function stockChange(id, update, success) {
   return mutate((next) => {
     const item = productBy(next.products, id);
     if (!item || item.archived || item.type !== 'single') throw new Error('此單品已不存在。');
-    const stock = update(item.stock);
-    if (!integer(stock)) throw new Error('庫存須為 0 至 999,999 的整數。');
-    item.stock = stock;
-  });
+    update(item);
+    if (!Number.isSafeInteger(item.stock)) throw new Error('帳面庫存須為整數。');
+  }, success);
+}
+
+function markLoss(id) {
+  return stockChange(id, (item) => {
+    item.stock -= 1;
+    item.damagedOrSampleCount = (item.damagedOrSampleCount ?? 0) + 1;
+  }, '已記錄 1 件損耗／樣品');
+}
+
+function receiptSummary(received, initial) {
+  const bonus = received - initial;
+  const difference = bonus < 0 ? '比下單少 ' + number.format(-bonus) + ' 件' : '廠商多送 ' + number.format(bonus) + ' 件';
+  return '實際進貨 ' + number.format(received) + ' 件 · ' + difference;
 }
 
 function renderInventory() {
   const active = state.products.filter((item) => !item.archived);
+  byId('reconcile-open').disabled = !writable || !active.some((item) => item.type === 'single');
   keepFocus(() => byId('inventory-list').replaceChildren(...active.map((item) => {
     const controls = el('div', { class: 'row-controls' });
     if (item.type === 'single') {
-      const stock = el('input', { class: 'stock-input', type: 'number', inputmode: 'numeric', min: 0, max: LIMIT, step: 1,
+      const stock = el('input', { class: 'stock-input', type: 'number', step: 1,
         value: item.stock, 'aria-label': item.name + '現有庫存',
-        onchange: (event) => stockChange(item.id, () => event.target.value === '' ? NaN : Number(event.target.value)),
+        onchange: (event) => stockChange(item.id, (record) => { record.stock = event.target.valueAsNumber; }),
         onkeydown: (event) => { if (event.key === 'Enter') event.target.blur(); },
       });
-      const minus = focusKey(button(null, () => stockChange(item.id, (value) => Math.max(0, value - 1)), 'icon-button', 'minus'), 'stock-minus-' + item.id);
-      const plus = focusKey(button(null, () => stockChange(item.id, (value) => value + 1), 'icon-button', 'plus'), 'stock-plus-' + item.id);
+      const minus = focusKey(button(null, () => stockChange(item.id, (record) => { record.stock--; }), 'icon-button', 'minus'), 'stock-minus-' + item.id);
+      const plus = focusKey(button(null, () => stockChange(item.id, (record) => { record.stock++; }), 'icon-button', 'plus'), 'stock-plus-' + item.id);
       minus.setAttribute('aria-label', item.name + '庫存減一');
       plus.setAttribute('aria-label', item.name + '庫存加一');
-      minus.disabled = !item.stock;
-      plus.disabled = item.stock >= LIMIT;
       controls.append(el('div', { class: 'stepper' }, minus, stock, plus));
     } else {
-      controls.append(el('span', { class: 'muted' }, '可售 ' + available(item, state.products) + ' 組'));
+      controls.append(el('span', { class: 'muted' }, sellable(item, state.products)
+        ? '帳面 ' + bookStock(item, state.products) + ' 組' : '商品需更新'));
     }
     controls.append(button('編輯', () => editProduct(item), 'button', 'pencil'), button('刪除', () => deleteProduct(item), 'text-button'));
-    const detail = item.type === 'bundle' ? item.recipe.map((part) => productBy(state.products, part.id)?.name + ' × ' + part.quantity).join('、') : '初始庫存 ' + item.initial;
+    const detail = item.type === 'bundle'
+      ? item.recipe.map((part) => productBy(state.products, part.id)?.name + ' × ' + part.quantity).join('、')
+      : '採購 ' + number.format(item.initial) + ' · 損耗／樣品 ' + number.format(item.damagedOrSampleCount ?? 0);
+    const checked = item.reconciliation && '上次盤點實剩 ' + number.format(item.reconciliation.remaining) + ' · ' +
+      receiptSummary(item.reconciliation.received, item.initial);
     return el('div', { class: 'inventory-row' }, el('div', { class: 'row-title' }, photo(item, 'thumb'),
-      el('div', {}, el('strong', {}, item.name), el('br'), el('small', {}, item.category + ' · ' + money(item.price) + ' · ' + detail))), controls);
+      el('div', {}, el('strong', {}, item.name), el('br'), el('small', {}, item.category + ' · ' + money(item.price) + ' · ' + detail),
+        checked && el('small', { class: 'reconcile-note' }, checked))), controls);
   })));
   if (!active.length) byId('inventory-list').append(empty('package-open', '尚無商品', '使用「新增商品」建立第一項商品。'));
   icons();
 }
+
+function openReconciliation() {
+  const dialog = byId('reconcile');
+  const list = byId('reconcile-list');
+  const save = byId('reconcile-save');
+  const feedback = byId('reconcile-error');
+  const products = state.products.filter((item) => !item.archived && item.type === 'single');
+  const totals = soldTotals(state.sales);
+  const rows = [];
+  feedback.hidden = true;
+
+  function updatePreview() {
+    let filled = 0;
+    let invalid = false;
+    let bonus = 0;
+    let shortage = 0;
+    for (const row of rows) {
+      const { input, preview, item, sold, loss, decrease, increase } = row;
+      const remaining = input.valueAsNumber;
+      const valid = input.validity.valid && integer(remaining);
+      decrease.disabled = !valid || remaining === 0;
+      increase.disabled = input.validity.badInput || (valid && remaining === LIMIT);
+      invalid ||= !input.validity.valid;
+      preview.textContent = '';
+      if (!valid) continue;
+      filled++;
+      const received = sold + loss + remaining;
+      const difference = received - item.initial;
+      bonus += Math.max(0, difference);
+      shortage += Math.max(0, -difference);
+      preview.textContent = receiptSummary(received, item.initial);
+    }
+    let summary = '已填 ' + filled + '／' + rows.length + ' 項';
+    if (filled) summary += ' · 廠商多送 ' + number.format(bonus) + ' 件';
+    if (shortage) summary += ' · 比下單少 ' + number.format(shortage) + ' 件';
+    byId('reconcile-summary').textContent = summary;
+    save.disabled = busy || invalid || !filled;
+  }
+
+  list.replaceChildren(...products.map((item) => {
+    const sold = totals.get(item.id)?.quantity ?? 0;
+    const loss = item.damagedOrSampleCount ?? 0;
+    const label = item.name + '實際剩餘可售數量';
+    const input = el('input', { type: 'number', class: 'reconcile-input', inputmode: 'numeric',
+      min: 0, max: LIMIT, step: 1, placeholder: '—', 'aria-label': label, oninput: updatePreview });
+    const adjust = (delta) => {
+      const value = input.valueAsNumber;
+      input.value = Math.max(0, Math.min(LIMIT, (Number.isFinite(value) ? Math.trunc(value) : 0) + delta));
+      updatePreview();
+    };
+    const decrease = button(null, () => adjust(-1), 'icon-button', 'minus');
+    const increase = button(null, () => adjust(1), 'icon-button', 'plus');
+    decrease.setAttribute('aria-label', label + '減一');
+    increase.setAttribute('aria-label', label + '加一');
+    const preview = el('small', { class: 'reconcile-preview' });
+    rows.push({ item, sold, loss, input, preview, decrease, increase });
+    return el('div', { class: 'inventory-row reconcile-row' },
+      el('div', { class: 'row-title' }, photo(item, 'thumb'), el('div', {},
+        el('strong', {}, item.name), el('small', { class: 'reconcile-note' },
+          '售出 ' + number.format(sold) + ' · 損耗／樣品 ' + number.format(loss) + ' · 採購 ' + number.format(item.initial)),
+        preview)),
+      el('div', { class: 'stepper' }, decrease, input, increase));
+  }));
+
+  byId('reconcile-form').onsubmit = async (event) => {
+    event.preventDefault();
+    const entered = rows.filter(({ input }) => input.value !== '')
+      .map(({ item, sold, loss, input }) => ({ item, sold, loss, remaining: input.valueAsNumber }));
+    if (busy || !entered.length || entered.some(({ remaining }) => !integer(remaining))) return;
+    feedback.hidden = true;
+    save.disabled = true;
+    await mutate((next) => {
+      const latestTotals = soldTotals(next.sales);
+      for (const { item, sold, loss, remaining } of entered) {
+        const current = productBy(next.products, item.id);
+        if (!current || current.archived || current.type !== 'single' || current.stock !== item.stock ||
+            current.initial !== item.initial || (current.damagedOrSampleCount ?? 0) !== loss ||
+            (latestTotals.get(item.id)?.quantity ?? 0) !== sold) {
+          throw new Error('「' + item.name + '」的盤點資料已變動。請關閉並重新開啟盤點。');
+        }
+        current.stock = remaining;
+        current.reconciliation = { remaining, received: sold + loss + remaining };
+      }
+    }, '已校正 ' + entered.length + ' 項庫存', () => dialog.close(), (message) => {
+      feedback.textContent = message;
+      feedback.hidden = false;
+    });
+    updatePreview();
+  };
+
+  updatePreview();
+  icons();
+  dialog.showModal();
+}
+
+byId('reconcile-open').onclick = openReconciliation;
 
 async function deleteProduct(item) {
   if (!await confirmAction('刪除商品？', '「' + item.name + '」將從商品清單及購物車移除。既有銷售紀錄會保留。', '刪除商品')) return;
@@ -494,7 +616,10 @@ form.onsubmit = (event) => {
         return !single || single.archived || single.type !== 'single';
       })) throw new Error('套組包含已移除的單品，請重新開啟編輯。');
       draft.recipe = recipe;
-    } else Object.assign(draft, { initial, stock: current?.stock ?? initial });
+    } else {
+      const stock = current ? current.stock + (current.reconciliation ? 0 : initial - current.initial) : initial;
+      Object.assign(draft, { initial, stock });
+    }
     if (current) Object.assign(current, draft);
     else next.products.push(draft);
   }, '已儲存商品', () => byId('editor').close());
@@ -526,7 +651,7 @@ function settings(data) {
       (item.image.length <= 300000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(item.image))));
     const result = { id: item.id, name: item.name.trim(), category: item.category.trim(), type: item.type, price: item.price, image: item.image };
     if (item.type === 'single') {
-      require(result.category !== '套組' && integer(item.initial) && integer(item.stock));
+      require(result.category !== '套組' && integer(item.initial) && Number.isSafeInteger(item.stock));
       return { ...result, initial: item.initial, stock: item.stock };
     }
     require(Array.isArray(item.recipe) && item.recipe.length && result.category === '套組');
@@ -543,7 +668,8 @@ function settings(data) {
 }
 
 byId('export').onclick = () => {
-  download('doujin-pos-settings.json', JSON.stringify({ version: 1, products: state.products.filter((item) => !item.archived) }, null, 2), 'application/json');
+  const products = settings({ version: 1, products: state.products.filter((item) => !item.archived) });
+  download('doujin-pos-settings.json', JSON.stringify({ version: 1, products }, null, 2), 'application/json');
 };
 byId('import').onclick = () => byId('import-file').click();
 byId('import-file').onchange = async (event) => {
@@ -562,14 +688,14 @@ byId('import-file').onchange = async (event) => {
     const ids = new Set(imported.map((item) => item.id));
     if (next.products.some((item) => ids.has(item.id) && item.type !== productBy(imported, item.id).type)) throw new Error('同一商品識別碼的類型不同，無法匯入。');
     const archived = next.products.filter((item) => !ids.has(item.id)).map((item) => ({ ...item, image: '', archived: true }));
-    next.products = [...imported, ...archived];
+    next.products = [...imported.map((item) => ({ ...productBy(next.products, item.id), ...item, archived: false })), ...archived];
   }, '已匯入商品設定', clearCart);
 };
 
-function report() {
-  const sales = state.sales.filter((sale) => !sale.voided);
+function soldTotals(sales) {
   const totals = new Map();
   for (const sale of sales) {
+    if (sale.voided) continue;
     for (const line of sale.lines) {
       for (const part of line.components) {
         const current = totals.get(part.id) || { quantity: 0, amount: 0 };
@@ -579,6 +705,12 @@ function report() {
       }
     }
   }
+  return totals;
+}
+
+function report() {
+  const sales = state.sales.filter((sale) => !sale.voided);
+  const totals = soldTotals(sales);
   const rows = state.products.filter((item) => item.type === 'single' && (!item.archived || totals.has(item.id)))
     .map((item) => ({ ...item, ...(totals.get(item.id) || { quantity: 0, amount: 0 }) }))
     .sort((first, second) => second.quantity - first.quantity || second.amount - first.amount);

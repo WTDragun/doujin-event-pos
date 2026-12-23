@@ -54,7 +54,7 @@
       <button type="button" id="cart-jump" class="button primary"><i data-lucide="shopping-cart"></i><span></span><i data-lucide="arrow-down"></i></button>
     </section>
     <section id="inventory" class="page" hidden>
-      <header class="section-heading page-heading"><div><h1>商品管理</h1><p>新增商品、設定套組，並核對現場庫存。</p></div><button id="new-product" class="button primary" type="button"><i data-lucide="plus"></i>新增商品</button></header>
+      <header class="section-heading page-heading"><div><h1>商品管理</h1><p>新增商品、設定套組，並核對現場庫存。</p></div><div class="action-group"><button id="reconcile-open" class="button" type="button"><i data-lucide="clipboard-check"></i>快速盤點</button><button id="new-product" class="button primary" type="button"><i data-lucide="plus"></i>新增商品</button></div></header>
       <div class="panel"><header class="panel-header"><h2>商品與庫存</h2><div class="action-group"><button id="import" class="button" type="button"><i data-lucide="upload"></i>匯入設定檔</button><button id="export" class="button" type="button"><i data-lucide="download"></i>匯出設定檔</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></header><div id="inventory-list"></div></div>
     </section>
     <section id="sales" class="page" hidden>
@@ -72,7 +72,7 @@
         <label>商品類型<select name="type"><option value="single">單品</option><option value="bundle">套組</option></select></label>
         <label>分類<input name="category" list="category-options" maxlength="20" required><datalist id="category-options"></datalist></label>
         <label>單價（NT$）<input name="price" type="number" inputmode="numeric" min="0" max="999999" step="1" required></label>
-        <label id="initial-field">初始庫存<input name="initial" type="number" inputmode="numeric" min="0" max="999999" step="1" required></label>
+        <label id="initial-field">採購下單數量<input name="initial" type="number" inputmode="numeric" min="0" max="999999" step="1" required></label>
       </div>
       <div id="recipe-field" hidden><h3>套組內容</h3><div id="recipe"></div></div>
       <div class="image-field"><div id="image-preview"></div><div><label for="product-image">商品圖片</label><input id="product-image" type="file" accept="image/*"><button id="remove-image" type="button" class="text-button">移除圖片</button></div></div>
@@ -80,6 +80,18 @@
     </div>
     <footer class="dialog-footer"><button class="button" type="button" data-close="editor">取消</button><button id="save-product" class="button primary" type="submit">儲存商品</button></footer>
   </form></dialog>
+  <dialog id="reconcile" aria-labelledby="reconcile-title">
+    <form id="reconcile-form">
+      <header class="dialog-header"><h2 id="reconcile-title">快速盤點</h2><button class="icon-button" type="button" data-close="reconcile" aria-label="關閉"><i data-lucide="x"></i></button></header>
+      <p class="reconcile-help">填入實際剩餘可售數量，包含可售展示品。賣完請填 0，留白的品項會跳過。</p>
+      <div id="reconcile-list"></div>
+      <footer class="reconcile-footer">
+        <p class="error" id="reconcile-error" role="alert" hidden></p>
+        <output id="reconcile-summary" aria-live="polite"></output>
+        <button id="reconcile-save" class="button primary" type="submit"><i data-lucide="check"></i>套用盤點</button>
+      </footer>
+    </form>
+  </dialog>
   <dialog id="confirm" aria-labelledby="confirm-title"><form method="dialog">
     <header class="dialog-header"><h2 id="confirm-title"></h2></header><p id="confirm-text"></p>
     <footer class="dialog-footer"><button class="button" value="cancel" autofocus>取消</button><button id="confirm-ok" class="button danger" value="ok">確認</button></footer>
