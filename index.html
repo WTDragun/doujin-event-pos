@@ -21,6 +21,7 @@
       <button type="button" class="nav-button selected" data-view="pos" aria-current="page"><i data-lucide="layout-grid"></i><span>快速結帳</span></button>
       <button type="button" class="nav-button" data-view="inventory"><i data-lucide="package"></i><span>商品管理</span></button>
       <button type="button" class="nav-button" data-view="sales"><i data-lucide="chart-no-axes-column-increasing"></i><span>銷售報表</span></button>
+      <button type="button" class="nav-button" data-view="audit"><i data-lucide="history"></i><span>操作紀錄</span></button>
     </nav>
     <div class="local-status"><i data-lucide="database"></i><span>資料儲存於此裝置</span></div>
   </aside>
@@ -62,6 +63,13 @@
       <div id="stats" class="stats"></div>
       <div class="panel report-panel"><header class="panel-header"><h2>單品銷量排行</h2></header><div id="ranking"></div></div>
       <div class="panel report-panel"><header class="panel-header"><h2>銷售流水帳</h2></header><div id="sales-list"></div></div>
+    </section>
+    <section id="audit" class="page" hidden>
+      <header class="section-heading page-heading">
+        <div><h1>操作紀錄</h1><p>查看此裝置的變更，必要時撤回。</p></div>
+        <label class="audit-operator">操作者（選填）<input id="audit-operator" maxlength="32" autocomplete="off"></label>
+      </header>
+      <div class="panel" id="audit-list"></div>
     </section>
   </main>
   <dialog id="editor" aria-labelledby="editor-title"><form id="product-form">

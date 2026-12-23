@@ -1,6 +1,7 @@
 'use strict';
 
 const KEY = 'doujin-pos-v1';
+const OPERATOR_KEY = 'doujin-pos-operator';
 const LIMIT = 999999;
 const categories = ['新刊', '既刊', '周邊', '套組'];
 const demo = {
@@ -82,14 +83,43 @@ function notify(message) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
 }
 
-async function mutate(change, success, afterSave, onError = notify) {
+function productChanges(before, after) {
+  const previous = new Map(before.map((item) => [item.id, item]));
+  return after.flatMap((item) => {
+    const original = previous.get(item.id);
+    const keys = new Set([...Object.keys(original ?? {}), ...Object.keys(item)]);
+    keys.delete('id');
+    const fields = [...keys].filter((key) => JSON.stringify(original?.[key]) !== JSON.stringify(item[key]))
+      .map((key) => ({ key, before: original?.[key], after: item[key] }));
+    return fields.length ? [{ id: item.id, name: item.name, created: !original, fields }] : [];
+  });
+}
+
+function productOrderChange(before, after) {
+  const original = before.map(({ id }) => id);
+  const updated = after.map(({ id }) => id);
+  const known = new Set(original);
+  return updated.filter((id) => known.has(id)).some((id, index) => original[index] !== id)
+    ? { before: original, after: updated } : undefined;
+}
+
+async function mutate(action, change, success, afterSave, onError = notify) {
   if (!writable) return notify('本機儲存無法使用。');
   if (busy) return;
   busy = true;
   try {
     const write = () => {
       const next = readState();
-      change(next);
+      const before = structuredClone(next.products);
+      const effect = change(next);
+      const products = productChanges(before, next.products);
+      const productOrder = productOrderChange(before, next.products);
+      if (products.length || productOrder || effect?.checkoutId || effect?.saleChange) {
+        (next.audit ??= []).unshift({
+          id: uid(), at: new Date().toISOString(), action, operator: byId('audit-operator').value.trim(),
+          products, productOrder, ...effect,
+        });
+      }
       try {
         localStorage.setItem(KEY, JSON.stringify(next));
       } catch {
@@ -306,7 +336,7 @@ byId('pay').onclick = () => {
   const before = order(state.products);
   const snapshot = ({ lines }) => JSON.stringify(lines.map(({ item, quantity }) => [item.id, item.price, item.recipe, quantity]));
   byId('pay').disabled = true;
-  mutate((next) => {
+  mutate('現金結帳', (next) => {
     const current = order(next.products);
     if (!current.count || !current.valid || snapshot(current) !== snapshot(before) || cash < current.total) {
       throw new Error('商品、價格或套組內容已變動，請確認後再結帳。');
@@ -315,22 +345,23 @@ byId('pay').onclick = () => {
       id: item.id, name: item.name, price: item.price, quantity,
       components: allocate(item, quantity, next.products),
     }));
-    for (const [id, quantity] of current.stockUsed) productBy(next.products, id).stock -= quantity;
-    next.sales.unshift({ id: uid(), at: new Date().toISOString(), cash, total: current.total, lines });
+    const bonusUsed = [];
+    for (const [id, quantity] of current.stockUsed) {
+      const item = productBy(next.products, id);
+      const bonus = quantity - Math.max(0, item.stock);
+      if (bonus > 0) bonusUsed.push({ id, quantity: bonus });
+      item.stock -= quantity;
+    }
+    const id = uid();
+    next.sales.unshift({ id, at: new Date().toISOString(), cash, total: current.total, lines, bonusUsed });
+    return { checkoutId: id };
   }, '結帳完成，應找零 ' + money(cash - before.total), clearCart);
 };
 
-function stockChange(id, update, success) {
-  return mutate((next) => {
+function markLoss(id) {
+  return mutate('登記損耗／樣品', (next) => {
     const item = productBy(next.products, id);
     if (!item || item.archived || item.type !== 'single') throw new Error('此單品已不存在。');
-    update(item);
-    if (!Number.isSafeInteger(item.stock)) throw new Error('帳面庫存須為整數。');
-  }, success);
-}
-
-function markLoss(id) {
-  return stockChange(id, (item) => {
     item.stock -= 1;
     item.damagedOrSampleCount = (item.damagedOrSampleCount ?? 0) + 1;
   }, '已記錄 1 件損耗／樣品');
@@ -344,20 +375,12 @@ function receiptSummary(received, initial) {
 
 function renderInventory() {
   const active = state.products.filter((item) => !item.archived);
+  const totals = soldTotals(state.sales);
   byId('reconcile-open').disabled = !writable || !active.some((item) => item.type === 'single');
   keepFocus(() => byId('inventory-list').replaceChildren(...active.map((item) => {
     const controls = el('div', { class: 'row-controls' });
     if (item.type === 'single') {
-      const stock = el('input', { class: 'stock-input', type: 'number', step: 1,
-        value: item.stock, 'aria-label': item.name + '現有庫存',
-        onchange: (event) => stockChange(item.id, (record) => { record.stock = event.target.valueAsNumber; }),
-        onkeydown: (event) => { if (event.key === 'Enter') event.target.blur(); },
-      });
-      const minus = focusKey(button(null, () => stockChange(item.id, (record) => { record.stock--; }), 'icon-button', 'minus'), 'stock-minus-' + item.id);
-      const plus = focusKey(button(null, () => stockChange(item.id, (record) => { record.stock++; }), 'icon-button', 'plus'), 'stock-plus-' + item.id);
-      minus.setAttribute('aria-label', item.name + '庫存減一');
-      plus.setAttribute('aria-label', item.name + '庫存加一');
-      controls.append(el('div', { class: 'stepper' }, minus, stock, plus));
+      controls.append(el('span', { class: 'muted' }, '帳面 ' + number.format(item.stock) + ' 件'));
     } else {
       controls.append(el('span', { class: 'muted' }, sellable(item, state.products)
         ? '帳面 ' + bookStock(item, state.products) + ' 組' : '商品需更新'));
@@ -368,8 +391,10 @@ function renderInventory() {
       : '採購 ' + number.format(item.initial) + ' · 損耗／樣品 ' + number.format(item.damagedOrSampleCount ?? 0);
     const checked = item.reconciliation && '上次盤點實剩 ' + number.format(item.reconciliation.remaining) + ' · ' +
       receiptSummary(item.reconciliation.received, item.initial);
+    const inferredBonus = totals.get(item.id)?.bonus ?? 0;
     return el('div', { class: 'inventory-row' }, el('div', { class: 'row-title' }, photo(item, 'thumb'),
       el('div', {}, el('strong', {}, item.name), el('br'), el('small', {}, item.category + ' · ' + money(item.price) + ' · ' + detail),
+        inferredBonus > 0 && el('small', { class: 'reconcile-note' }, '依負庫存銷售推估贈送 ' + number.format(inferredBonus) + ' 件'),
         checked && el('small', { class: 'reconcile-note' }, checked))), controls);
   })));
   if (!active.length) byId('inventory-list').append(empty('package-open', '尚無商品', '使用「新增商品」建立第一項商品。'));
@@ -446,7 +471,7 @@ function openReconciliation() {
     if (busy || !entered.length || entered.some(({ remaining }) => !integer(remaining))) return;
     feedback.hidden = true;
     save.disabled = true;
-    await mutate((next) => {
+    await mutate('快速盤點', (next) => {
       const latestTotals = soldTotals(next.sales);
       for (const { item, sold, loss, remaining } of entered) {
         const current = productBy(next.products, item.id);
@@ -474,7 +499,7 @@ byId('reconcile-open').onclick = openReconciliation;
 
 async function deleteProduct(item) {
   if (!await confirmAction('刪除商品？', '「' + item.name + '」將從商品清單及購物車移除。既有銷售紀錄會保留。', '刪除商品')) return;
-  mutate((next) => {
+  mutate('刪除商品', (next) => {
     if (next.products.some((product) => !product.archived && product.recipe?.some((part) => part.id === item.id))) {
       throw new Error('仍有套組包含此單品，請先編輯或刪除該套組。');
     }
@@ -607,7 +632,7 @@ form.onsubmit = (event) => {
   if (!name || !category || (type === 'single' && category === '套組')) return editorError('請填寫有效的品名及分類。');
   if (type === 'bundle' && (!recipe.length || recipe.some((part) => !integer(part.quantity) || !part.quantity))) return editorError('請勾選單品，並輸入每項單品的數量。');
   const draft = { id: editing?.id || uid(), name, type, category, price, image: editorImage };
-  mutate((next) => {
+  mutate(editing ? '編輯商品' : '新增商品', (next) => {
     const current = productBy(next.products, draft.id);
     if (editing && (!current || current.archived)) throw new Error('此商品已不存在。');
     if (type === 'bundle') {
@@ -684,7 +709,7 @@ byId('import-file').onchange = async (event) => {
     return notify(error instanceof SyntaxError ? '無法解析 JSON 設定檔。' : error.message);
   }
   if (!await confirmAction('匯入商品設定？', '將以檔案中的 ' + imported.length + ' 項商品與庫存取代目前清單，並清空購物車。既有銷售紀錄會保留。', '匯入並取代')) return;
-  mutate((next) => {
+  mutate('匯入商品設定', (next) => {
     const ids = new Set(imported.map((item) => item.id));
     if (next.products.some((item) => ids.has(item.id) && item.type !== productBy(imported, item.id).type)) throw new Error('同一商品識別碼的類型不同，無法匯入。');
     const archived = next.products.filter((item) => !ids.has(item.id)).map((item) => ({ ...item, image: '', archived: true }));
@@ -704,6 +729,10 @@ function soldTotals(sales) {
         totals.set(part.id, current);
       }
     }
+    for (const { id, quantity } of sale.bonusUsed ?? []) {
+      const current = totals.get(id);
+      current.bonus = (current.bonus ?? 0) + quantity;
+    }
   }
   return totals;
 }
@@ -717,17 +746,149 @@ function report() {
   return { sales, rows, revenue: sum(sales.map((sale) => sale.total)) };
 }
 
+function saleStatus(next, sale, voided) {
+  for (const line of sale.lines) {
+    for (const { id, quantity } of line.components) {
+      const item = productBy(next.products, id);
+      if (!item) throw new Error('找不到交易中的商品。');
+      item.stock += voided ? quantity : -quantity;
+    }
+  }
+  const before = sale.voided;
+  if (voided) sale.voided = voided;
+  else delete sale.voided;
+  return { id: sale.id, before, after: voided };
+}
+
 async function revertSale(sale) {
   if (!await confirmAction('作廢這筆交易？', '這筆 ' + money(sale.total) + ' 的交易將作廢，並按成交時的明細回補單品庫存。', '確認作廢')) return;
-  mutate((next) => {
+  mutate('交易作廢／退貨', (next) => {
     const record = next.sales.find(({ id }) => id === sale.id);
     if (!record || record.voided) throw new Error('這筆交易已作廢。');
-    for (const line of record.lines) {
-      for (const { id, quantity } of line.components) productBy(next.products, id).stock += quantity;
-    }
-    record.voided = new Date().toISOString();
+    const checkout = next.audit?.find((entry) => entry.checkoutId === record.id);
+    return { saleChange: saleStatus(next, record, new Date().toISOString()), reverses: checkout?.id };
   }, '交易已作廢，庫存已回補');
 }
+
+function reversedEntries(entries) {
+  const reversed = new Set();
+  for (const entry of entries) {
+    if (entry.reverses && !reversed.has(entry.id)) reversed.add(entry.reverses);
+  }
+  return reversed;
+}
+
+function reverseProducts(next, entry) {
+  const laterCounts = new Set();
+  const reversed = reversedEntries(next.audit ?? []);
+  for (const later of next.audit ?? []) {
+    if (later.id === entry.id) break;
+    if (later.action !== '快速盤點' || later.reverses || reversed.has(later.id)) continue;
+    for (const { id, fields } of later.products) {
+      if (fields.some(({ key }) => key === 'reconciliation')) laterCounts.add(id);
+    }
+  }
+  for (const { id, name, created, fields } of entry.products) {
+    const item = productBy(next.products, id);
+    const affectsCount = fields.some(({ key }) => ['stock', 'initial', 'damagedOrSampleCount', 'reconciliation'].includes(key));
+    if (!item || (created && item.archived) || (affectsCount && laterCounts.has(id)) ||
+        fields.some(({ key, after }) => JSON.stringify(item[key]) !== JSON.stringify(after))) {
+      throw new Error('「' + name + '」已有後續變更，請先撤回相關操作。');
+    }
+    if (created) {
+      item.archived = true;
+      continue;
+    }
+    for (const { key, before } of fields) {
+      if (before === undefined) delete item[key];
+      else item[key] = structuredClone(before);
+    }
+  }
+  if (next.products.some((item) => !item.archived && !sellable(item, next.products))) {
+    throw new Error('其他套組仍使用此商品，請先調整相關套組。');
+  }
+  if (entry.productOrder) {
+    const expected = new Set(entry.productOrder.after);
+    const actual = next.products.filter(({ id }) => expected.has(id)).map(({ id }) => id);
+    if (actual.some((id, index) => id !== entry.productOrder.after[index])) {
+      throw new Error('商品順序已有後續變更，請先撤回相關操作。');
+    }
+    const rank = new Map(entry.productOrder.before.map((id, index) => [id, index]));
+    next.products.sort((a, b) => (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size));
+  }
+}
+
+async function reverseAudit(entry) {
+  if (entry.checkoutId) {
+    const sale = state.sales.find(({ id }) => id === entry.checkoutId);
+    if (sale && !sale.voided) await revertSale(sale);
+    return;
+  }
+  const message = entry.saleChange
+    ? '將恢復或作廢原交易，並調整帳面收入與庫存。請同步處理實收現金。'
+    : auditTitle(entry);
+  if (!await confirmAction('撤回這筆操作？', message, '確認撤回')) return;
+  mutate(entry.action, (next) => {
+    if (reversedEntries(next.audit ?? []).has(entry.id)) throw new Error('這筆操作已撤回。');
+    const effect = { reverses: entry.id };
+    if (entry.saleChange) {
+      const { id, before, after } = entry.saleChange;
+      const sale = next.sales.find((item) => item.id === id);
+      if (!sale || sale.voided !== after) throw new Error('交易狀態已有變更。');
+      effect.saleChange = saleStatus(next, sale, before);
+    } else reverseProducts(next, entry);
+    return effect;
+  }, '已撤回操作並新增紀錄');
+}
+
+function auditTitle(entry) {
+  return entry.reverses && entry.action !== '交易作廢／退貨' ? '撤回 · ' + entry.action
+    : entry.reverses && entry.saleChange?.before ? '恢復交易' : entry.action;
+}
+
+function renderAudit() {
+  const entries = state.audit ?? [];
+  const byEntryId = new Map(entries.map((entry) => [entry.id, entry]));
+  const reversed = reversedEntries(entries);
+  const sales = new Map(state.sales.map((sale) => [sale.id, sale]));
+  byId('audit-list').replaceChildren(...entries.map((entry) => {
+    const sale = sales.get(entry.checkoutId ?? entry.saleChange?.id);
+    const original = byEntryId.get(entry.reverses);
+    const reversedLabel = reversed.has(entry.id) || (entry.checkoutId && sale?.voided);
+    const details = entry.products.map(({ id, name, fields }) => {
+      const changes = [];
+      const stock = fields.find(({ key }) => key === 'stock');
+      const loss = fields.find(({ key }) => key === 'damagedOrSampleCount');
+      const bonus = sale?.bonusUsed?.find((part) => part.id === id);
+      if (stock) changes.push('帳面 ' + [stock.before, stock.after].map((value) => value === undefined ? '—' : number.format(value)).join(' → '));
+      if (loss) changes.push('損耗／樣品 ' + number.format(loss.before ?? 0) + ' → ' + number.format(loss.after ?? 0));
+      if (entry.checkoutId && bonus) changes.push('推估贈送 +' + number.format(bonus.quantity));
+      for (const [key, label] of [['name', '品名'], ['price', '單價'], ['initial', '採購量']]) {
+        const field = fields.find((change) => change.key === key);
+        if (field?.before !== undefined) changes.push(label + ' ' + field.before + ' → ' + field.after);
+      }
+      for (const [key, label] of [['category', '分類'], ['recipe', '套組內容'], ['image', '圖片']]) {
+        if (fields.some((field) => field.key === key && field.before !== undefined)) changes.push(label + '已變更');
+      }
+      return el('li', {}, name, changes.length ? ' · ' + changes.join(' · ') : '');
+    });
+    return el('article', { class: 'sales-row audit-row' },
+      el('div', {}, el('small', {}, new Date(entry.at).toLocaleString('zh-TW') + ' · ' + (entry.operator || '此裝置')),
+        el('p', {}, el('strong', {}, auditTitle(entry)), sale && ' · ' + money(sale.total)),
+        original && el('small', { class: 'reconcile-note' }, '對應操作 · ' + auditTitle(original) + ' · ' + new Date(original.at).toLocaleString('zh-TW')),
+        details.length > 0 && el('details', {}, el('summary', {}, details.length + ' 項商品'), el('ul', {}, ...details)),
+        entry.productOrder && el('small', { class: 'reconcile-note' }, '商品順序已變更')),
+      reversedLabel ? el('span', { class: 'muted' }, '已撤回') : button('撤回', () => reverseAudit(entry), 'button'));
+  }));
+  if (!entries.length) byId('audit-list').append(empty('history', '尚無操作紀錄'));
+  icons();
+}
+
+const operator = byId('audit-operator');
+try { operator.value = localStorage.getItem(OPERATOR_KEY) ?? ''; } catch { /* The name is optional. */ }
+operator.onchange = () => {
+  try { localStorage.setItem(OPERATOR_KEY, operator.value.trim()); } catch { notify('無法儲存操作者名稱。'); }
+};
 
 function renderSales() {
   const current = report();
@@ -761,6 +922,7 @@ function render() {
   if (view === 'pos') renderPOS();
   if (view === 'inventory') renderInventory();
   if (view === 'sales') renderSales();
+  if (view === 'audit') renderAudit();
 }
 
 document.querySelectorAll('[data-view]').forEach((control) => {
