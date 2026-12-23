@@ -1,0 +1,16 @@
+{
+  "id": "./",
+  "name": "Doujin POS｜同人展攤位工作台",
+  "short_name": "Doujin POS",
+  "description": "同人展專用的離線點單、找零與庫存工具",
+  "lang": "zh-Hant",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f7fb",
+  "theme_color": "#4f46e5",
+  "icons": [
+    { "src": "assets/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "assets/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

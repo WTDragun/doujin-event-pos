@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#4f46e5">
+  <meta name="description" content="同人展攤位離線點單、找零、庫存與銷售報表">
+  <title>Doujin POS｜同人展攤位工作台</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="icon" href="assets/icon-192.png">
+  <link rel="apple-touch-icon" href="assets/icon-192.png">
+  <link rel="stylesheet" href="styles.css">
+  <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
+  <script defer src="assets/lucide.min.js"></script>
+  <script defer src="app.js"></script>
+</head>
+<body>
+  <aside class="sidebar">
+    <div class="brand"><span class="brand-icon"><i data-lucide="shopping-bag"></i></span><div><strong>Doujin<span>POS</span></strong><small>同人展攤位工作台</small></div></div>
+    <nav aria-label="主選單">
+      <button type="button" class="nav-button selected" data-view="pos" aria-current="page"><i data-lucide="layout-grid"></i><span>快速結帳</span></button>
+      <button type="button" class="nav-button" data-view="inventory"><i data-lucide="package"></i><span>商品管理</span></button>
+      <button type="button" class="nav-button" data-view="sales"><i data-lucide="chart-no-axes-column-increasing"></i><span>銷售報表</span></button>
+    </nav>
+    <div class="local-status"><i data-lucide="database"></i><span>資料儲存於此裝置</span></div>
+  </aside>
+  <header class="topbar">
+    <div class="top-title"><i data-lucide="store"></i><span>攤位工作台</span></div>
+    <div class="top-actions">
+      <button type="button" class="button compact" id="install" hidden><i data-lucide="download"></i>安裝</button>
+      <span class="status"><b></b><span id="offline-status">準備離線功能</span></span>
+    </div>
+  </header>
+  <main id="main">
+    <section id="pos" class="pos-layout" aria-label="快速結帳">
+      <div class="catalog">
+        <header class="section-heading"><h1>快速結帳</h1><p>點選商品加入購物車，快速完成現金結帳。</p></header>
+        <div class="catalog-tools"><div id="filters" class="filters" aria-label="商品分類"></div><span id="product-count" class="muted"></span></div>
+        <div id="products" class="products"></div>
+      </div>
+      <aside id="checkout" class="checkout panel" aria-labelledby="cart-heading">
+        <header class="cart-header"><div><span class="cart-icon"><i data-lucide="shopping-cart"></i></span><h2 id="cart-heading">當前購物車</h2><span class="cart-count tabular-nums" id="cart-count">0</span></div><button id="clear-cart" type="button" class="icon-button" aria-label="清空購物車" title="清空購物車"><i data-lucide="trash-2"></i></button></header>
+        <div id="cart-lines" class="cart-lines"></div>
+        <div class="payment">
+          <div class="total"><span>應收金額</span><strong id="total" class="tabular-nums">NT$ 0</strong></div>
+          <label for="cash">實收現金</label>
+          <div class="cash-input"><span>NT$</span><input id="cash" type="text" inputmode="numeric" maxlength="12" autocomplete="off" placeholder="0"></div>
+          <div id="cash-presets" class="presets"><button type="button" data-cash="exact">剛好</button><button type="button" data-cash="plus">+100</button><button type="button" data-cash="500">500</button><button type="button" data-cash="1000">1000</button><button type="button" data-cash="2000">2000</button></div>
+          <div class="change" id="change-box" aria-live="polite"><span id="change-label">應找零</span><strong id="change" class="tabular-nums">NT$ 0</strong></div>
+          <p id="cart-warning" class="error" role="status" hidden></p>
+          <button type="button" id="pay" class="button primary pay"><i data-lucide="check"></i>確認結帳</button>
+        </div>
+      </aside>
+      <button type="button" id="cart-jump" class="button primary"><i data-lucide="shopping-cart"></i><span></span><i data-lucide="arrow-down"></i></button>
+    </section>
+    <section id="inventory" class="page" hidden>
+      <header class="section-heading page-heading"><div><h1>商品管理</h1><p>新增商品、設定套組，並核對現場庫存。</p></div><button id="new-product" class="button primary" type="button"><i data-lucide="plus"></i>新增商品</button></header>
+      <div class="panel"><header class="panel-header"><h2>商品與庫存</h2><div class="action-group"><button id="import" class="button" type="button"><i data-lucide="upload"></i>匯入設定檔</button><button id="export" class="button" type="button"><i data-lucide="download"></i>匯出設定檔</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></header><div id="inventory-list"></div></div>
+    </section>
+    <section id="sales" class="page" hidden>
+      <header class="section-heading page-heading"><div><h1>銷售報表</h1><p>查看成交紀錄、單品銷量及營業額。</p></div><button id="csv" class="button primary" type="button"><i data-lucide="download"></i>匯出 CSV 報表</button></header>
+      <div id="stats" class="stats"></div>
+      <div class="panel report-panel"><header class="panel-header"><h2>單品銷量排行</h2></header><div id="ranking"></div></div>
+      <div class="panel report-panel"><header class="panel-header"><h2>銷售流水帳</h2></header><div id="sales-list"></div></div>
+    </section>
+  </main>
+  <dialog id="editor" aria-labelledby="editor-title"><form id="product-form">
+    <header class="dialog-header"><h2 id="editor-title">新增商品</h2><button class="icon-button" type="button" data-close="editor" aria-label="關閉"><i data-lucide="x"></i></button></header>
+    <div class="editor-body">
+      <label>商品名稱<input name="name" required maxlength="80"></label>
+      <div class="form-grid">
+        <label>商品類型<select name="type"><option value="single">單品</option><option value="bundle">套組</option></select></label>
+        <label>分類<input name="category" list="category-options" maxlength="20" required><datalist id="category-options"></datalist></label>
+        <label>單價（NT$）<input name="price" type="number" inputmode="numeric" min="0" max="999999" step="1" required></label>
+        <label id="initial-field">初始庫存<input name="initial" type="number" inputmode="numeric" min="0" max="999999" step="1" required></label>
+      </div>
+      <div id="recipe-field" hidden><h3>套組內容</h3><div id="recipe"></div></div>
+      <div class="image-field"><div id="image-preview"></div><div><label for="product-image">商品圖片</label><input id="product-image" type="file" accept="image/*"><button id="remove-image" type="button" class="text-button">移除圖片</button></div></div>
+      <p id="editor-error" class="error" role="alert" hidden></p>
+    </div>
+    <footer class="dialog-footer"><button class="button" type="button" data-close="editor">取消</button><button id="save-product" class="button primary" type="submit">儲存商品</button></footer>
+  </form></dialog>
+  <dialog id="confirm" aria-labelledby="confirm-title"><form method="dialog">
+    <header class="dialog-header"><h2 id="confirm-title"></h2></header><p id="confirm-text"></p>
+    <footer class="dialog-footer"><button class="button" value="cancel" autofocus>取消</button><button id="confirm-ok" class="button danger" value="ok">確認</button></footer>
+  </form></dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>
