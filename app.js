@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.1.0';
+const VERSION = '1.1.1';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
 const categories = ['新刊', '既刊', '周邊', '套組'];
@@ -1199,7 +1199,51 @@ document.querySelectorAll('[data-view]').forEach((control) => {
   };
 });
 
+async function resetLocalData() {
+  if (busy || byId('confirm').open) return;
+  const confirmed = await confirmAction('清空這台裝置的點貨資料？',
+    '商品、庫存、交易、場次和操作紀錄都會清除。這次重設無法撤回。', '確認清空');
+  if (!confirmed || busy) return;
+  busy = true;
+  try {
+    const write = () => {
+      const emptyState = { version: 1, products: [], sales: [], events: [], audit: [] };
+      localStorage.setItem(KEY, JSON.stringify(emptyState));
+      localStorage.removeItem(OPERATOR_KEY);
+      state = emptyState;
+      writable = true;
+    };
+    if (navigator.locks) await navigator.locks.request(KEY, write);
+    else write();
+    operator.value = '';
+    eventOpenForm.reset();
+    eventCloseForm.reset();
+    clearCart();
+    filter = '';
+    tagFilter = '';
+    reportFilter = undefined;
+    byId('product-search').value = '';
+    $('[data-view="pos"]').click();
+    notify('已清空這台裝置的點貨資料。');
+  } catch {
+    notify('無法清空本機資料。請確認瀏覽器允許儲存後再試。');
+  } finally {
+    busy = false;
+    render();
+  }
+}
+
+function followResetLink() {
+  if (location.hash !== '#reset-data') return;
+  history.replaceState(history.state, '', location.pathname + location.search);
+  resetLocalData();
+}
+
+byId('reset-data').onclick = resetLocalData;
+window.addEventListener('hashchange', followResetLink);
+
 window.addEventListener('storage', (event) => {
+  if (event.key === OPERATOR_KEY || event.key === null) operator.value = event.newValue ?? '';
   if (event.key !== KEY && event.key !== null) return;
   try { state = readState(); render(); } catch { notify('無法讀取其他分頁更新的資料。'); }
 });
@@ -1242,3 +1286,4 @@ if ('serviceWorker' in navigator) {
 } else offlineStatus('離線功能未啟用');
 for (const event of ['online', 'offline']) window.addEventListener(event, () => { if (offlineReady) offlineStatus(); });
 render();
+followResetLink();

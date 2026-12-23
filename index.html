@@ -51,8 +51,8 @@
           <div class="total"><span>應收金額</span><strong id="total" class="tabular-nums">NT$ 0</strong></div>
           <label for="cash">實收現金</label>
           <div class="cash-input"><span>NT$</span><input id="cash" type="text" inputmode="none" maxlength="12" autocomplete="off" placeholder="0"></div>
+          <div id="cash-keypad" class="cash-keypad" role="group" aria-label="實收金額數字鍵盤"></div>
           <div id="cash-presets" class="presets"><button type="button" data-cash="exact">剛好</button><button type="button" data-cash="plus">+100</button><button type="button" data-cash="500">500</button><button type="button" data-cash="1000">1000</button><button type="button" data-cash="2000">2000</button></div>
-          <div id="cash-keypad" class="cash-keypad" aria-label="實收金額數字鍵"></div>
           <div class="change" id="change-box" aria-live="polite"><span id="change-label">應找零</span><strong id="change" class="tabular-nums">NT$ 0</strong></div>
           <p id="cart-warning" class="error" role="status" hidden></p>
           <p id="checkout-error" class="error" role="alert" hidden></p>
@@ -97,6 +97,7 @@
         <label class="audit-operator">操作者（選填）<input id="audit-operator" maxlength="32" autocomplete="off"></label>
       </header>
       <div class="panel" id="audit-list"></div>
+      <footer class="audit-actions"><button type="button" id="reset-data" class="button">重設此裝置資料</button></footer>
     </section>
   </main>
   <dialog id="checkout-sheet" aria-labelledby="cart-heading"></dialog>
