@@ -2,7 +2,9 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
+const VERSION = '1.1.0';
 const LIMIT = 999999;
+const CASH_LIMIT = 999999999999;
 const categories = ['新刊', '既刊', '周邊', '套組'];
 const demo = {
   'demo-moonlit': 'assets/moonlit.webp',
@@ -15,6 +17,7 @@ const byId = (id) => document.getElementById(id);
 const icons = () => window.lucide?.createIcons({ root: document.body });
 const number = new Intl.NumberFormat('zh-TW');
 const money = (value) => 'NT$ ' + number.format(value);
+const searchKey = (value) => value.normalize('NFKC').toLocaleLowerCase();
 const integer = (value, max = LIMIT) => Number.isInteger(value) && value >= 0 && value <= max;
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 const productBy = (products, id) => products.find((product) => product.id === id);
@@ -54,6 +57,8 @@ const cart = new Map();
 let state;
 let view = 'pos';
 let filter = '';
+let tagFilter = '';
+let reportFilter;
 let writable = true;
 let toastTimer;
 let busy = false;
@@ -83,7 +88,7 @@ function notify(message) {
   toastTimer = setTimeout(() => { toast.hidden = true; }, 4200);
 }
 
-function productChanges(before, after) {
+function recordChanges(before, after) {
   const previous = new Map(before.map((item) => [item.id, item]));
   return after.flatMap((item) => {
     const original = previous.get(item.id);
@@ -111,13 +116,15 @@ async function mutate(action, change, success, afterSave, onError = notify) {
     const write = () => {
       const next = readState();
       const before = structuredClone(next.products);
+      const eventsBefore = structuredClone(next.events ?? []);
       const effect = change(next);
-      const products = productChanges(before, next.products);
+      const products = recordChanges(before, next.products);
+      const events = recordChanges(eventsBefore, next.events ?? []);
       const productOrder = productOrderChange(before, next.products);
-      if (products.length || productOrder || effect?.checkoutId || effect?.saleChange) {
+      if (products.length || events.length || productOrder || effect?.checkoutId || effect?.saleChange) {
         (next.audit ??= []).unshift({
           id: uid(), at: new Date().toISOString(), action, operator: byId('audit-operator').value.trim(),
-          products, productOrder, ...effect,
+          products, events, productOrder, ...effect,
         });
       }
       try {
@@ -173,13 +180,20 @@ function order(products) {
   return { lines, stockUsed, valid, count: sum([...cart.values()]), total: sum(lines.map(({ item, quantity }) => item.price * quantity)) };
 }
 
-function adjustCart(id, delta) {
+function setCartQuantity(id, quantity) {
   const current = cart.get(id) || 0;
-  if (delta > 0 && !sellable(productBy(state.products, id), state.products)) return;
-  if (current + delta > 0) cart.set(id, current + delta);
+  if (!integer(quantity) || (quantity > current && !sellable(productBy(state.products, id), state.products))) {
+    renderPOS();
+    return;
+  }
+  if (quantity > 0) cart.set(id, quantity);
   else cart.delete(id);
   if (!cart.size) byId('cash').value = '';
   renderPOS();
+}
+
+function adjustCart(id, delta) {
+  setCartQuantity(id, (cart.get(id) || 0) + delta);
 }
 
 function photo(product, style) {
@@ -209,9 +223,26 @@ function keepFocus(renderContent) {
 function renderPOS() {
   keepFocus(() => {
     const active = state.products.filter((item) => !item.archived);
+    const event = activeEvent(state);
+    byId('pos-event').textContent = event ? '場次 · ' + event.name : '尚未開場';
     const allCategories = [...new Set([...categories, ...active.map((item) => item.category)])];
+    const tags = new Map(active.flatMap((item) => (item.tags ?? []).map((tag) => [searchKey(tag), tag])));
+    const tagSelect = byId('tag-filter');
+    if (!tags.has(tagFilter)) tagFilter = '';
+    tagSelect.replaceChildren(el('option', { value: '' }, '所有標籤'), ...[...tags]
+      .sort((first, second) => first[1].localeCompare(second[1], 'zh-TW'))
+      .map(([key, label]) => el('option', { value: key }, label)));
+    tagSelect.value = tagFilter;
+    tagSelect.disabled = !tags.size;
     if (filter && !allCategories.includes(filter)) filter = '';
-    const shown = active.filter((item) => !filter || item.category === filter);
+    const terms = searchKey(byId('product-search').value).trim().split(/\s+/).filter(Boolean);
+    const shown = active.filter((item) => {
+      const itemTags = (item.tags ?? []).map(searchKey);
+      const name = searchKey(item.name);
+      return (!filter || item.category === filter) && (!tagFilter || itemTags.includes(tagFilter)) &&
+        terms.every((term) => term.startsWith('#') ? itemTags.some((tag) => tag.includes(term.slice(1)))
+          : name.includes(term) || itemTags.some((tag) => tag.includes(term)));
+    });
     const current = order(state.products);
     byId('filters').replaceChildren(...['', ...allCategories].map((category) =>
       el('button', { type: 'button', class: 'filter', 'aria-pressed': String(filter === category),
@@ -228,6 +259,7 @@ function renderPOS() {
         onclick: () => adjustCart(item.id, 1) },
       photo(item, 'product-photo'), el('div', { class: 'product-info' },
         el('span', { class: 'category' }, item.category), el('strong', { class: 'product-name' }, item.name),
+        item.tags?.length > 0 && el('span', { class: 'product-tags' }, item.tags.map((tag) => '#' + tag).join(' ')),
         el('span', { class: 'product-bottom' }, el('strong', { class: 'price' }, money(item.price)),
           quantity > 0 && el('span', { class: 'quantity-tag' }, '已選 ' + quantity))));
       const minus = focusKey(button(null, () => adjustCart(item.id, -1), 'icon-button subtract', 'minus'), 'remove-' + item.id);
@@ -243,7 +275,7 @@ function renderPOS() {
       return el('article', { class: 'product' + (quantity ? ' picked' : '') },
         add, el('span', { class: 'stock-badge' + (stock <= 0 ? ' uncounted' : stock <= 5 ? ' low' : '') }, badge), minus, loss);
     }));
-    if (!shown.length) byId('products').append(empty('package-open', '此分類暫無商品'));
+    if (!shown.length) byId('products').append(empty('package-open', '沒有符合的商品'));
     byId('cart-count').textContent = current.count;
     byId('clear-cart').disabled = !current.count;
     byId('cart-lines').replaceChildren(...current.lines.map(({ item, quantity }) => {
@@ -251,18 +283,28 @@ function renderPOS() {
       const plus = focusKey(button(null, () => adjustCart(item.id, 1), 'icon-button', 'plus'), 'cart-plus-' + item.id);
       minus.setAttribute('aria-label', '減少一件 ' + item.name);
       plus.setAttribute('aria-label', '增加一件 ' + item.name);
-      plus.disabled = !sellable(item, state.products);
+      plus.disabled = !sellable(item, state.products) || quantity === LIMIT;
+      const count = focusKey(el('input', { type: 'text', class: 'cart-quantity', inputmode: 'numeric',
+        maxlength: String(LIMIT).length, value: quantity, 'aria-label': item.name + '結帳數量',
+        oninput: ({ target }) => { target.value = target.value.normalize('NFKC').replace(/[^0-9]/g, ''); },
+        onchange: ({ target }) => { if (target.value !== '') setCartQuantity(item.id, Number(target.value)); else target.value = quantity; },
+        onkeydown: (event) => { if (event.key === 'Enter') event.target.blur(); },
+      }), 'cart-quantity-' + item.id);
       return el('div', { class: 'cart-line' }, el('div', {}, el('strong', {}, item.name), el('small', {}, money(item.price * quantity))),
-        el('div', { class: 'stepper' }, minus, el('span', {}, quantity), plus));
+        el('div', { class: 'stepper' }, minus, count, plus));
     }));
     if (!current.lines.length) byId('cart-lines').append(empty('shopping-bag', '購物車是空的', '點選左側或上方商品開始點單'));
     byId('cart-jump').hidden = !current.count;
-    $('#cart-jump span').textContent = current.count + ' 件 · ' + money(current.total);
+    $('#cart-jump span').textContent = '結帳 · ' + current.count + ' 件 · ' + money(current.total);
     byId('total').textContent = money(current.total);
     renderCash(current);
   });
   icons();
 }
+
+byId('product-search').oninput = renderPOS;
+byId('tag-filter').onchange = ({ target }) => { tagFilter = target.value; renderPOS(); };
+byId('pos-event').onclick = () => $('[data-view="events"]').click();
 
 function renderCash(current = order(state.products)) {
   const input = byId('cash');
@@ -277,11 +319,13 @@ function renderCash(current = order(state.products)) {
   byId('cart-warning').textContent = warning ? '購物車含已移除或需更新的商品。請調整品項後再結帳。' : '';
   byId('pay').disabled = !writable || busy || !current.count || !current.valid || input.value === '' || short;
   $('#cash-presets').querySelectorAll('button').forEach((preset) => { preset.disabled = !current.count; });
+  byId('cash-keypad').querySelectorAll('button').forEach((key) => { key.disabled = !current.count; });
 }
 
 function clearCart() {
   cart.clear();
   byId('cash').value = '';
+  byId('checkout-error').hidden = true;
 }
 
 function confirmAction(title, message, label) {
@@ -302,10 +346,35 @@ byId('cash-presets').addEventListener('click', (event) => {
   const preset = event.target.closest('[data-cash]')?.dataset.cash;
   if (!preset) return;
   const cash = byId('cash');
-  cash.value = preset === 'exact' ? order(state.products).total : preset === 'plus' ? Math.min(999999999999, Number(cash.value) + 100) : preset;
+  cash.value = preset === 'exact' ? order(state.products).total : preset === 'plus' ? Math.min(CASH_LIMIT, Number(cash.value) + 100) : preset;
   renderCash();
 });
-byId('cart-jump').onclick = () => byId('checkout').scrollIntoView({ block: 'start', behavior: 'smooth' });
+const cashKeys = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '清除', '0', '倒退'];
+byId('cash-keypad').replaceChildren(...cashKeys.map((key) => {
+  const control = button(key === '倒退' ? null : key, () => {
+    const cash = byId('cash');
+    if (key === '清除') cash.value = '';
+    else if (key === '倒退') cash.value = cash.value.slice(0, -1);
+    else if (cash.value.length < cash.maxLength) cash.value = (cash.value + key).replace(/^0+(?=\d)/, '');
+    renderCash();
+  }, 'cash-key', key === '倒退' ? 'delete' : null);
+  if (key === '倒退') control.setAttribute('aria-label', '刪除最後一位');
+  return control;
+}));
+const compactCheckout = matchMedia('(max-width: 650px)');
+const checkoutSheet = byId('checkout-sheet');
+function placeCheckout() {
+  if (compactCheckout.matches) checkoutSheet.append(byId('checkout'));
+  else {
+    if (checkoutSheet.open) checkoutSheet.close();
+    byId('pos').insertBefore(byId('checkout'), byId('cart-jump'));
+  }
+  byId('checkout-close').hidden = !compactCheckout.matches;
+}
+compactCheckout.addEventListener('change', placeCheckout);
+placeCheckout();
+byId('cart-jump').onclick = () => { if (!checkoutSheet.open) checkoutSheet.showModal(); };
+byId('checkout-close').onclick = () => checkoutSheet.close();
 byId('clear-cart').onclick = async () => {
   if (await confirmAction('清空購物車？', '目前選購的品項及實收金額將清除。', '清空購物車')) {
     clearCart();
@@ -334,10 +403,13 @@ function allocate(item, quantity, products) {
 byId('pay').onclick = () => {
   const cash = Number(byId('cash').value);
   const before = order(state.products);
+  const eventId = activeEvent(state)?.id;
+  byId('checkout-error').hidden = true;
   const snapshot = ({ lines }) => JSON.stringify(lines.map(({ item, quantity }) => [item.id, item.price, item.recipe, quantity]));
   byId('pay').disabled = true;
   mutate('現金結帳', (next) => {
     const current = order(next.products);
+    if (activeEvent(next)?.id !== eventId) throw new Error('目前場次已變動。請確認場次後再結帳。');
     if (!current.count || !current.valid || snapshot(current) !== snapshot(before) || cash < current.total) {
       throw new Error('商品、價格或套組內容已變動，請確認後再結帳。');
     }
@@ -353,9 +425,16 @@ byId('pay').onclick = () => {
       item.stock -= quantity;
     }
     const id = uid();
-    next.sales.unshift({ id, at: new Date().toISOString(), cash, total: current.total, lines, bonusUsed });
+    next.sales.unshift({ id, at: new Date().toISOString(), cash, total: current.total, lines, bonusUsed, eventId });
     return { checkoutId: id };
-  }, '結帳完成，應找零 ' + money(cash - before.total), clearCart);
+  }, '結帳完成，應找零 ' + money(cash - before.total), () => {
+    clearCart();
+    if (checkoutSheet.open) checkoutSheet.close();
+  }, (message) => {
+    const error = byId('checkout-error');
+    error.textContent = message;
+    error.hidden = false;
+  });
 };
 
 function markLoss(id) {
@@ -551,6 +630,7 @@ function editProduct(item = null) {
   fields.type.value = item?.type || 'single';
   fields.type.disabled = Boolean(item);
   fields.name.value = item?.name || '';
+  fields.tags.value = (item?.tags ?? []).join('、');
   fields.category.value = item?.category || '新刊';
   fields.price.value = item?.price ?? '';
   fields.initial.value = item?.initial ?? 0;
@@ -625,13 +705,15 @@ form.onsubmit = (event) => {
   const name = fields.name.value.trim();
   const type = fields.type.value;
   const category = fields.category.value.trim();
+  const tags = [...new Map(fields.tags.value.split(/[,、，\n]/).map((tag) => tag.trim())
+    .filter(Boolean).map((tag) => [searchKey(tag), tag])).values()];
   const price = Number(fields.price.value);
   const initial = Number(fields.initial.value);
   const recipe = [...byId('recipe').querySelectorAll('[data-part]')].filter((row) => row.querySelector('input').checked)
     .map((row) => ({ id: row.dataset.part, quantity: Number(row.querySelector('input[type=number]').value) }));
   if (!name || !category || (type === 'single' && category === '套組')) return editorError('請填寫有效的品名及分類。');
   if (type === 'bundle' && (!recipe.length || recipe.some((part) => !integer(part.quantity) || !part.quantity))) return editorError('請勾選單品，並輸入每項單品的數量。');
-  const draft = { id: editing?.id || uid(), name, type, category, price, image: editorImage };
+  const draft = { id: editing?.id || uid(), name, type, category, price, image: editorImage, tags };
   mutate(editing ? '編輯商品' : '新增商品', (next) => {
     const current = productBy(next.products, draft.id);
     if (editing && (!current || current.archived)) throw new Error('此商品已不存在。');
@@ -675,6 +757,11 @@ function settings(data) {
     require(typeof item.image === 'string' && (item.image === '' || Object.values(demo).includes(item.image) ||
       (item.image.length <= 300000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(item.image))));
     const result = { id: item.id, name: item.name.trim(), category: item.category.trim(), type: item.type, price: item.price, image: item.image };
+    if (item.tags !== undefined) {
+      require(Array.isArray(item.tags) && item.tags.every((tag) => typeof tag === 'string' && tag.trim()) &&
+        item.tags.join('、').length <= 160);
+      result.tags = item.tags.map((tag) => tag.trim());
+    }
     if (item.type === 'single') {
       require(result.category !== '套組' && integer(item.initial) && Number.isSafeInteger(item.stock));
       return { ...result, initial: item.initial, stock: item.stock };
@@ -737,8 +824,21 @@ function soldTotals(sales) {
   return totals;
 }
 
-function report() {
-  const sales = state.sales.filter((sale) => !sale.voided);
+function activeEvent(data) {
+  return data.events?.find((event) => !event.close && !event.archived);
+}
+
+function eventById(data, id) {
+  return data.events?.find((event) => event.id === id);
+}
+
+function reportSales(scope) {
+  if (scope === 'all') return state.sales;
+  return state.sales.filter(({ eventId }) => (eventId ?? 'unassigned') === scope);
+}
+
+function report(records = state.sales) {
+  const sales = records.filter((sale) => !sale.voided);
   const totals = soldTotals(sales);
   const rows = state.products.filter((item) => item.type === 'single' && (!item.archived || totals.has(item.id)))
     .map((item) => ({ ...item, ...(totals.get(item.id) || { quantity: 0, amount: 0 }) }))
@@ -746,7 +846,109 @@ function report() {
   return { sales, rows, revenue: sum(sales.map((sale) => sale.total)) };
 }
 
+function drawerBalance(data, event) {
+  let sales = 0;
+  let refunds = 0;
+  for (const sale of data.sales) {
+    if (sale.eventId !== event.id) continue;
+    sales += sale.total;
+    if (sale.voided) refunds += sale.total;
+  }
+  return { sales, refunds, expected: event.opening + sales - refunds };
+}
+
+function differenceLabel(actual, expected) {
+  const difference = actual - expected;
+  if (!difference) return '現金相符';
+  return (difference < 0 ? '短少 ' : '多出 ') + money(Math.abs(difference));
+}
+
+function drawerRows(event, balance) {
+  return [['開攤找零金', money(event.opening)], ['現金銷售', money(balance.sales)],
+    ['作廢／退款', '−' + money(balance.refunds)], ['應有現金', money(balance.expected)]];
+}
+
+function drawerSummary(rows) {
+  return rows.map(([label, value]) => el('div', {}, el('dt', {}, label), el('dd', {}, value)));
+}
+
+const eventOpenForm = byId('event-open');
+const eventCloseForm = byId('event-close');
+let displayedEventId;
+
+function chooseReport(eventId) {
+  reportFilter = eventId;
+  $('[data-view="sales"]').click();
+}
+
+function previewDrawer() {
+  const event = activeEvent(state);
+  const input = eventCloseForm.elements.actual;
+  const actual = input.valueAsNumber;
+  const valid = integer(actual, CASH_LIMIT);
+  eventCloseForm.querySelector('button').disabled = !valid || !writable;
+  byId('drawer-difference').textContent = event && valid ? differenceLabel(actual, drawerBalance(state, event).expected) : '';
+}
+
+function renderEvents() {
+  const event = activeEvent(state);
+  eventOpenForm.hidden = Boolean(event);
+  eventOpenForm.querySelector('button').disabled = !writable;
+  byId('active-event').hidden = !event;
+  if (event?.id !== displayedEventId) eventCloseForm.reset();
+  displayedEventId = event?.id;
+  if (event) {
+    byId('active-event-name').textContent = event.name;
+    byId('drawer-totals').replaceChildren(...drawerSummary(drawerRows(event, drawerBalance(state, event))));
+  }
+  previewDrawer();
+  const past = (state.events ?? []).filter((item) => item.close && !item.archived);
+  byId('past-events').replaceChildren(...past.map((item) => el('article', { class: 'event-history' },
+    el('header', { class: 'event-header' },
+      el('div', {}, el('strong', {}, item.name), el('small', { class: 'reconcile-note muted' },
+        new Date(item.close.at).toLocaleString('zh-TW') + ' 收攤')),
+      button('查看銷售', () => chooseReport(item.id), 'button')),
+    el('dl', { class: 'drawer-totals' }, ...drawerSummary([...drawerRows(item, item.close),
+      ['實點現金', money(item.close.actual)], ['現金差額', differenceLabel(item.close.actual, item.close.expected)]])))));
+  if (!past.length) byId('past-events').append(empty('calendar-days', '尚無已結算場次'));
+  icons();
+}
+
+eventOpenForm.onsubmit = (event) => {
+  event.preventDefault();
+  const name = eventOpenForm.elements.name.value.trim();
+  const opening = eventOpenForm.elements.opening.valueAsNumber;
+  if (!name || !integer(opening, CASH_LIMIT)) return notify('請輸入場次名稱與開攤找零金。');
+  mutate('開始場次', (next) => {
+    if (activeEvent(next)) throw new Error('已有進行中的場次。');
+    (next.events ??= []).unshift({ id: uid(), name, opening, at: new Date().toISOString() });
+  }, '已開始「' + name + '」', () => eventOpenForm.reset());
+};
+
+eventCloseForm.elements.actual.oninput = previewDrawer;
+eventCloseForm.onsubmit = async (submitEvent) => {
+  submitEvent.preventDefault();
+  const event = activeEvent(state);
+  const actual = eventCloseForm.elements.actual.valueAsNumber;
+  if (!event || !integer(actual, CASH_LIMIT)) return;
+  const balance = drawerBalance(state, event);
+  const message = '應有 ' + money(balance.expected) + '，實點 ' + money(actual) + '。' + differenceLabel(actual, balance.expected) + '。';
+  if (!await confirmAction('結算「' + event.name + '」？', message, '確認收攤')) return;
+  mutate('收攤現金對帳', (next) => {
+    const current = activeEvent(next);
+    if (current?.id !== event.id) throw new Error('目前場次已變動。');
+    const fresh = drawerBalance(next, current);
+    if (fresh.sales !== balance.sales || fresh.refunds !== balance.refunds) throw new Error('場次交易已變動，請重新確認現金差額。');
+    current.close = { ...fresh, actual, at: new Date().toISOString() };
+  }, '已完成「' + event.name + '」現金對帳');
+};
+
+byId('active-event-report').onclick = () => chooseReport(activeEvent(state)?.id);
+
 function saleStatus(next, sale, voided) {
+  const event = eventById(next, sale.eventId);
+  if (event?.close) throw new Error('這筆交易的場次已結算。請先從操作紀錄撤回該場次的收攤對帳。');
+  if (event?.archived) throw new Error('這筆交易的場次已撤回。請先恢復該場次。');
   for (const line of sale.lines) {
     for (const { id, quantity } of line.components) {
       const item = productBy(next.products, id);
@@ -761,6 +963,7 @@ function saleStatus(next, sale, voided) {
 }
 
 async function revertSale(sale) {
+  if (eventById(state, sale.eventId)?.close) return notify('請先從操作紀錄撤回該場次的收攤對帳。');
   if (!await confirmAction('作廢這筆交易？', '這筆 ' + money(sale.total) + ' 的交易將作廢，並按成交時的明細回補單品庫存。', '確認作廢')) return;
   mutate('交易作廢／退貨', (next) => {
     const record = next.sales.find(({ id }) => id === sale.id);
@@ -818,6 +1021,34 @@ function reverseProducts(next, entry) {
   }
 }
 
+function reverseEventChanges(next, changes) {
+  for (const { id, name, created, fields } of changes) {
+    const event = eventById(next, id);
+    if (!event || (created && event.archived) ||
+        fields.some(({ key, after }) => JSON.stringify(event[key]) !== JSON.stringify(after))) {
+      throw new Error('「' + name + '」已有後續變更，請先撤回相關操作。');
+    }
+    if (created) {
+      if (next.sales.some((sale) => sale.eventId === id && !sale.voided)) throw new Error('請先作廢這個場次的交易，再撤回開場。');
+      event.archived = true;
+      continue;
+    }
+    for (const { key, before } of fields) {
+      if (before === undefined) delete event[key];
+      else event[key] = structuredClone(before);
+    }
+    if (event.close) {
+      const balance = drawerBalance(next, event);
+      if (balance.sales !== event.close.sales || balance.refunds !== event.close.refunds) {
+        throw new Error('場次交易已變動，請重新完成現金對帳。');
+      }
+    }
+  }
+  if ((next.events ?? []).filter((event) => !event.close && !event.archived).length > 1) {
+    throw new Error('目前已有進行中的場次。請先結束該場次。');
+  }
+}
+
 async function reverseAudit(entry) {
   if (entry.checkoutId) {
     const sale = state.sales.find(({ id }) => id === entry.checkoutId);
@@ -836,7 +1067,10 @@ async function reverseAudit(entry) {
       const sale = next.sales.find((item) => item.id === id);
       if (!sale || sale.voided !== after) throw new Error('交易狀態已有變更。');
       effect.saleChange = saleStatus(next, sale, before);
-    } else reverseProducts(next, entry);
+    } else {
+      if (entry.products.length || entry.productOrder) reverseProducts(next, entry);
+      reverseEventChanges(next, entry.events ?? []);
+    }
     return effect;
   }, '已撤回操作並新增紀錄');
 }
@@ -870,11 +1104,15 @@ function renderAudit() {
       for (const [key, label] of [['category', '分類'], ['recipe', '套組內容'], ['image', '圖片']]) {
         if (fields.some((field) => field.key === key && field.before !== undefined)) changes.push(label + '已變更');
       }
+      const tags = fields.find(({ key }) => key === 'tags');
+      if (tags) changes.push('標籤 ' + [tags.before, tags.after].map((values) => values?.join('、') || '—').join(' → '));
       return el('li', {}, name, changes.length ? ' · ' + changes.join(' · ') : '');
     });
     return el('article', { class: 'sales-row audit-row' },
       el('div', {}, el('small', {}, new Date(entry.at).toLocaleString('zh-TW') + ' · ' + (entry.operator || '此裝置')),
         el('p', {}, el('strong', {}, auditTitle(entry)), sale && ' · ' + money(sale.total)),
+        (sale?.eventId || entry.events?.length) && el('small', { class: 'reconcile-note' },
+          sale?.eventId ? eventById(state, sale.eventId)?.name : entry.events.map(({ name }) => name).join('、')),
         original && el('small', { class: 'reconcile-note' }, '對應操作 · ' + auditTitle(original) + ' · ' + new Date(original.at).toLocaleString('zh-TW')),
         details.length > 0 && el('details', {}, el('summary', {}, details.length + ' 項商品'), el('ul', {}, ...details)),
         entry.productOrder && el('small', { class: 'reconcile-note' }, '商品順序已變更')),
@@ -891,25 +1129,45 @@ operator.onchange = () => {
 };
 
 function renderSales() {
-  const current = report();
+  const choices = (state.events ?? []).filter((event) =>
+    !event.archived || state.sales.some((sale) => sale.eventId === event.id));
+  const select = byId('report-event');
+  const selected = reportFilter ?? activeEvent(state)?.id ?? 'all';
+  if (reportFilter && reportFilter !== 'unassigned' && !choices.some(({ id }) => id === reportFilter)) reportFilter = 'all';
+  const scope = reportFilter ?? selected;
+  select.replaceChildren(el('option', { value: 'all' }, '全部場次'),
+    el('option', { value: 'unassigned' }, '未分場交易'),
+    ...choices.map((event) => el('option', { value: event.id }, event.name + ' · ' +
+      new Date(event.at).toLocaleDateString('zh-TW') + (event.archived ? '（已撤回）' : ''))));
+  select.value = scope;
+  const records = reportSales(scope);
+  const current = report(records);
   byId('stats').replaceChildren(...[['總營業額', money(current.revenue)], ['總成交筆數', number.format(current.sales.length) + ' 筆']].map(([label, value]) =>
     el('div', { class: 'panel stat' }, el('span', { class: 'muted' }, label), el('strong', {}, value))));
   byId('ranking').replaceChildren(current.rows.length ? el('div', { class: 'scroll-table' }, el('table', {},
-    el('thead', {}, el('tr', {}, ...['品名', '售出總數', '剩餘庫存', '單品總銷售額'].map((label) => el('th', { scope: 'col' }, label)))),
+    el('thead', {}, el('tr', {}, ...['品名', '售出總數', '目前帳面庫存', '單品總銷售額'].map((label) => el('th', { scope: 'col' }, label)))),
     el('tbody', {}, ...current.rows.map((item) => el('tr', {},
       el('td', {}, item.name + (item.archived ? '（已刪除）' : '')), el('td', {}, item.quantity), el('td', {}, item.stock), el('td', {}, money(item.amount)))))))
     : empty('chart-no-axes-column-increasing', '尚無單品'));
-  byId('sales-list').replaceChildren(...state.sales.map((sale) => el('article', { class: 'sales-row' + (sale.voided ? ' voided' : '') },
-    el('div', {}, el('small', {}, new Date(sale.at).toLocaleString('zh-TW')),
-      el('p', {}, sale.lines.map((line) => line.name + ' × ' + line.quantity).join('、'))),
-    el('strong', {}, money(sale.total)), sale.voided ? el('span', { class: 'muted' }, '已作廢') : button('作廢／退貨', () => revertSale(sale), 'button'))));
-  if (!state.sales.length) byId('sales-list').append(empty('receipt-text', '尚無結帳紀錄'));
+  byId('sales-list').replaceChildren(...records.map((sale) => {
+    const event = eventById(state, sale.eventId);
+    const detail = sale.voided ? '已作廢' : event?.close ? '場次已結算' : '';
+    return el('article', { class: 'sales-row' + (sale.voided ? ' voided' : '') },
+      el('div', {}, el('small', {}, new Date(sale.at).toLocaleString('zh-TW') + ' · ' + (event?.name ?? '未分場')),
+        el('p', {}, sale.lines.map((line) => line.name + ' × ' + line.quantity).join('、'))),
+      el('strong', {}, money(sale.total)), detail ? el('span', { class: 'muted' }, detail)
+        : button('作廢／退貨', () => revertSale(sale), 'button'));
+  }));
+  if (!records.length) byId('sales-list').append(empty('receipt-text', '這個範圍尚無結帳紀錄'));
   icons();
 }
 
+byId('report-event').onchange = ({ target }) => { reportFilter = target.value; renderSales(); };
 byId('csv').onclick = () => {
-  const rows = [['品名', '單價', '初始庫存', '售出總數', '剩餘庫存', '單品總銷售額'],
-    ...report().rows.map((item) => [item.name, item.price, item.initial, item.quantity, item.stock, item.amount])];
+  const filter = byId('report-event');
+  const scope = filter.selectedOptions[0].textContent;
+  const rows = [['場次', '品名', '單價', '初始庫存', '售出總數', '目前帳面庫存', '單品總銷售額'],
+    ...report(reportSales(filter.value)).rows.map((item) => [scope, item.name, item.price, item.initial, item.quantity, item.stock, item.amount])];
   const cell = (value) => {
     if (typeof value === 'number') return value;
     const text = /^[\s]*[=+@-]/.test(value) || /^[\t\r\n]/.test(value) ? "'" + value : value;
@@ -923,6 +1181,7 @@ function render() {
   if (view === 'inventory') renderInventory();
   if (view === 'sales') renderSales();
   if (view === 'audit') renderAudit();
+  if (view === 'events') renderEvents();
 }
 
 document.querySelectorAll('[data-view]').forEach((control) => {
@@ -967,6 +1226,7 @@ function offlineStatus(label) {
   status.parentElement.classList.toggle('pending', !offlineReady);
 }
 
+byId('app-version').textContent = 'v' + VERSION;
 offlineStatus('準備離線功能');
 if ('serviceWorker' in navigator) {
   const worker = navigator.serviceWorker;
