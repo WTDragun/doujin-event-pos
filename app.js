@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.2';
+const VERSION = '1.6.3';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -291,17 +291,15 @@ function renderPOS() {
       return item.work === workFilter || tags.some((tag) => tag.work === workFilter);
     });
     const tagSelect = byId('tag-filter');
-    const tagInScope = (tag) => (!workFilter || !tag.work || tag.work === workFilter) &&
-      (!groupFilters.length || matchesGroups(tag));
-    const tagKey = (tag) => searchKey(tag.name.trim());
-    const tags = new Map(inWork.flatMap(({ tags }) => tags.filter(tagInScope).map((tag) => [tagKey(tag), tag.name])));
+    const tagKey = (tag) => searchKey(tag.name.trim().replace(/^[#＃]\s*/, ''));
+    const tags = new Map(items.flatMap(({ tags }) => tags.map((tag) => [tagKey(tag), tag.name])).filter(([key]) => key));
     if (!tags.has(tagFilter)) tagFilter = '';
     tagSelect.replaceChildren(el('option', { value: '' }, '所有標籤'), ...[...tags]
       .sort((first, second) => first[1].localeCompare(second[1], 'zh-TW'))
       .map(([id, label]) => el('option', { value: id }, label)));
     tagSelect.value = tagFilter;
     tagSelect.disabled = !tags.size;
-    const matchingTags = tagFilter ? inWork.filter(({ tags }) => tags.some((tag) => tagInScope(tag) && tagKey(tag) === tagFilter)) : inWork;
+    const matchingTags = tagFilter ? inWork.filter(({ tags }) => tags.some((tag) => tagKey(tag) === tagFilter)) : inWork;
     const usedKinds = new Set(matchingTags.map(({ item }) => productKind(item)));
     const kindOptions = workFilter || tagFilter ? kinds.filter((kind) => usedKinds.has(kind)) : kinds;
     if (!kindOptions.includes(filter)) filter = '';
@@ -315,7 +313,7 @@ function renderPOS() {
     });
     const current = order(state.products);
     filterButtons('work-filters', [...workGroups.keys()], workFilter ? [workFilter] : [], (work) => {
-      if (workFilter !== work) { groupFilters = []; tagFilter = ''; }
+      if (workFilter !== work) groupFilters = [];
       workFilter = work;
     });
     byId('group-filter-row').hidden = !workFilter || !groupOptions.length;
@@ -324,7 +322,6 @@ function renderPOS() {
       else if (workFilter !== 'Pokemon') groupFilters = [group];
       else if (groupFilters.includes(group)) groupFilters = groupFilters.filter((value) => value !== group);
       else groupFilters = [...groupFilters, group];
-      tagFilter = '';
     }, (group) => groupLabel(workFilter, group));
     byId('kind-filter-row').hidden = !kindOptions.length;
     filterButtons('filters', kindOptions, filter ? [filter] : [], (kind) => { filter = kind; });
@@ -381,7 +378,16 @@ function renderPOS() {
 }
 
 byId('product-search').oninput = renderPOS;
-byId('tag-filter').onchange = ({ target }) => { tagFilter = target.value; renderPOS(); };
+byId('tag-filter').onchange = ({ target }) => {
+  tagFilter = target.value;
+  if (tagFilter) {
+    filter = '';
+    workFilter = '';
+    groupFilters = [];
+    byId('product-search').value = '';
+  }
+  renderPOS();
+};
 byId('pos-event').onclick = () => $('[data-view="events"]').click();
 
 function renderCash(current = order(state.products)) {
