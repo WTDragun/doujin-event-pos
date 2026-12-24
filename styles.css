@@ -123,3 +123,13 @@ body:has(#checkout-sheet[open]){overflow:hidden}
 .tag-groups input{margin:0;accent-color:var(--accent)}
 
 #app-update:not([hidden]) + #install{display:none}
+.batch-dialog{width:min(94vw,580px)}
+.batch-dialog input[type=file]{max-width:100%}
+.batch-list{max-height:32dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px}
+.batch-list:empty{display:none}
+.batch-preview-item,.batch-dialog .batch-check{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
+.batch-list>:last-child{border-bottom:0}
+.batch-preview-item small{display:block;color:var(--muted);margin-top:2px}
+.batch-dialog .batch-check{display:flex;align-items:center;gap:8px;min-height:44px}
+.batch-check input{width:17px;height:17px;flex:none;accent-color:var(--accent)}
+#batch-tag-count{align-self:center;margin-right:auto;font-size:13px}

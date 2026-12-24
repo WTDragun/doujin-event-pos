@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -932,6 +932,238 @@ function download(name, content, type) {
   anchor.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+const batchColumns = ['品名', '單價', '採購下單數量', '商品種類', '作品', '標籤'];
+const batchCreateDialog = byId('batch-create');
+const batchCreateForm = byId('batch-create-form');
+const batchCreateSave = byId('batch-create-save');
+let batchDraft = [];
+let batchRead = 0;
+
+function parseCsv(text) {
+  const input = text.replace(/^\uFEFF/, '');
+  const cell = /(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\r|\n|$)/gy;
+  const records = [];
+  let offset = 0;
+  let record = [];
+  while (offset < input.length) {
+    const match = cell.exec(input);
+    if (!match || cell.lastIndex === offset) throw new Error('CSV 第 ' + (records.length + 1) + ' 列的引號或逗號格式有誤。');
+    offset = cell.lastIndex;
+    const [, quoted, plain, separator] = match;
+    record.push((quoted === undefined ? plain : quoted.replaceAll('""', '"')).trim());
+    if (separator !== ',') { records.push(record); record = []; }
+    else if (offset === input.length) { record.push(''); records.push(record); }
+  }
+  return records;
+}
+
+const batchKey = (item) => JSON.stringify([searchKey(item.name.trim()), productKind(item), item.work ?? '']);
+
+function verifyNewProducts(drafts, products) {
+  const keys = new Set(products.filter((item) => !item.archived && item.type === 'single').map(batchKey));
+  for (const item of drafts) {
+    const key = batchKey(item);
+    if (keys.has(key)) throw new Error('第 ' + item.row + ' 列「' + item.name + '」已有相同品名、種類及作品的商品。');
+    keys.add(key);
+  }
+}
+
+function csvProducts(contents) {
+  const rows = parseCsv(contents);
+  const headerIndex = rows.findIndex((fields) => fields.some(Boolean));
+  const columns = rows[headerIndex] ?? [];
+  const positions = new Map(columns.map((name, index) => [name, index]));
+  if (positions.size !== columns.length || !columns.every((name) => batchColumns.includes(name)) ||
+      !batchColumns.slice(0, 3).every((name) => positions.has(name))) {
+    throw new Error('CSV 標題列有誤。請使用範本，至少填寫品名、單價和採購下單數量。');
+  }
+  const drafts = [];
+  for (const [index, fields] of rows.entries()) {
+    if (index <= headerIndex || !fields.some(Boolean)) continue;
+    const row = index + 1;
+    const get = (column) => fields[positions.get(column)] ?? '';
+    const fail = (message) => { throw new Error('第 ' + row + ' 列：' + message); };
+    if (fields.length > columns.length) fail('欄位數量超過標題列。');
+    const name = get('品名');
+    const kind = get('商品種類');
+    const workInput = searchKey(get('作品'));
+    const work = [...workGroups.keys()].find((option) => searchKey(option) === workInput ||
+      (option === 'Pokemon' && workInput === 'pokémon')) ?? '';
+    if (!name || name.length > 80) fail('品名須有 1 至 80 字。');
+    if (kind && !kinds.includes(kind)) fail('商品種類須為 ' + kinds.join('、') + '。');
+    if (workInput && !work) fail('作品名稱無法辨識，請依商品編輯的選項填寫。');
+    const decimal = (column) => {
+      const value = get(column).normalize('NFKC');
+      if (!/^\d+$/.test(value) || !integer(Number(value))) fail(column + '須為 0 至 ' + number.format(LIMIT) + ' 的整數。');
+      return Number(value);
+    };
+    const tags = [...new Map(get('標籤').split('、').map((name) => name.trim()).filter(Boolean)
+      .map((name) => [searchKey(name), name])).values()];
+    if (tags.some((tag) => tag.length > 40) || tags.length > 40) fail('每個標籤最多 40 字，每項商品最多 40 個標籤。');
+    drafts.push({ row, name, kind, work, price: decimal('單價'), initial: decimal('採購下單數量'), tags });
+    if (drafts.length > 500) throw new Error('每次最多新增 500 項商品，請將 CSV 分檔。');
+  }
+  if (!drafts.length) throw new Error('CSV 裡沒有可新增的商品。');
+  return drafts;
+}
+
+function batchError(id, message = '') {
+  const target = byId(id);
+  target.textContent = message;
+  target.hidden = !message;
+}
+
+function showBatchDraft() {
+  byId('batch-create-preview').hidden = !batchDraft.length;
+  batchCreateSave.disabled = !batchDraft.length || busy || !writable;
+  byId('batch-create-summary').textContent = batchDraft.length + ' 項待新增' +
+    (batchDraft.length > 30 ? ' · 以下顯示前 30 項' : '');
+  byId('batch-create-list').replaceChildren(...batchDraft.slice(0, 30).map((item) => el('div',
+    { class: 'batch-preview-item' }, el('strong', {}, item.name), el('small', {},
+      [money(item.price), '採購 ' + number.format(item.initial), item.kind, item.work, ...item.tags].filter(Boolean).join(' · ')))));
+}
+
+byId('batch-create-open').onclick = () => {
+  batchRead++;
+  batchDraft = [];
+  batchCreateForm.reset();
+  batchError('batch-create-error');
+  showBatchDraft();
+  icons();
+  batchCreateDialog.showModal();
+};
+byId('batch-template').onclick = () =>
+  download('doujin-pos-products-template.csv', '\uFEFF' + batchColumns.join(',') + '\r\n', 'text/csv;charset=utf-8');
+byId('batch-create-file').onchange = async ({ target }) => {
+  const file = target.files[0];
+  const ticket = ++batchRead;
+  batchDraft = [];
+  batchError('batch-create-error');
+  showBatchDraft();
+  if (!file) return;
+  try {
+    if (file.size > 2 * 1024 * 1024) throw new Error('CSV 檔案過大，請分成多個檔案。');
+    const bytes = await file.arrayBuffer();
+    if (!batchCreateDialog.open || ticket !== batchRead) return;
+    let text;
+    try { text = new TextDecoder('utf-8', { fatal: true }).decode(bytes); }
+    catch { throw new Error('請將檔案另存為 UTF-8 CSV 再匯入。'); }
+    const drafts = csvProducts(text);
+    verifyNewProducts(drafts, state.products);
+    batchDraft = drafts;
+    showBatchDraft();
+  } catch (error) {
+    if (ticket === batchRead && batchCreateDialog.open) batchError('batch-create-error', error.message);
+  }
+};
+
+batchCreateForm.onsubmit = async (event) => {
+  event.preventDefault();
+  if (busy || !batchDraft.length) return;
+  const drafts = batchDraft;
+  batchError('batch-create-error');
+  batchCreateSave.disabled = true;
+  let created = 0;
+  await mutate('批次建檔', (next) => {
+    verifyNewProducts(drafts, next.products);
+    const keys = new Map(availableTags(next).map((tag) => [tag.work + ':' + searchKey(tag.name), tag.id]));
+    for (const { name, kind, work, price, initial, tags } of drafts) {
+      const tagIds = tags.map((label) => {
+        const key = work + ':' + searchKey(label);
+        const existing = keys.get(key) ?? keys.get(':' + searchKey(label));
+        if (existing) return existing;
+        const id = uid();
+        (next.tagCatalog ??= []).push({ id, name: label, work, groups: [] });
+        keys.set(key, id);
+        return id;
+      });
+      next.products.push({ id: uid(), name, kind, work, category: kind || '其他', type: 'single', price,
+        initial, stock: initial, image: '', tags: [], tagIds });
+    }
+    created = drafts.length;
+  }, '', () => { batchCreateDialog.close(); notify('已新增 ' + created + ' 項商品。'); },
+  (message) => batchError('batch-create-error', message));
+  showBatchDraft();
+};
+
+const batchTagDialog = byId('batch-tag');
+const batchTagSelect = byId('batch-tag-select');
+const batchTagSearch = byId('batch-tag-search');
+const selectedProducts = new Set();
+
+function batchTagMatches() {
+  const query = searchKey(batchTagSearch.value.trim());
+  return state.products.filter((item) => !item.archived && !item.tagIds?.includes(batchTagSelect.value) && searchKey(item.name).includes(query));
+}
+
+function updateBatchTagCount() {
+  byId('batch-tag-count').textContent = '已選 ' + selectedProducts.size + ' 項';
+  byId('batch-tag-save').disabled = !selectedProducts.size || !batchTagSelect.value || busy || !writable;
+  byId('batch-tag-clear').disabled = !selectedProducts.size;
+}
+
+function renderBatchTags() {
+  const items = batchTagMatches();
+  byId('batch-tag-list').replaceChildren(...items.map((item) => el('label', { class: 'batch-check' },
+    el('input', { type: 'checkbox', checked: selectedProducts.has(item.id), onchange: ({ target }) => {
+      if (target.checked) selectedProducts.add(item.id);
+      else selectedProducts.delete(item.id);
+      updateBatchTagCount();
+    } }), item.name)));
+  if (!items.length) byId('batch-tag-list').append(empty('tag', '沒有可加入這個標籤的商品'));
+  byId('batch-tag-all').disabled = !items.length;
+  updateBatchTagCount();
+  icons();
+}
+
+byId('batch-tag-open').onclick = () => {
+  const tags = availableTags(state).sort((a, b) => a.name.localeCompare(b.name, 'zh-TW'));
+  selectedProducts.clear();
+  batchTagSearch.value = '';
+  batchTagSelect.replaceChildren(el('option', { value: '' }, '選擇標籤'), ...tags.map((tag) =>
+    el('option', { value: tag.id }, tag.name + (tag.work ? ' · ' + tag.work : ''))));
+  batchTagSelect.disabled = !tags.length;
+  byId('batch-tag-help').hidden = Boolean(tags.length);
+  batchError('batch-tag-error');
+  renderBatchTags();
+  batchTagDialog.showModal();
+};
+batchTagSearch.oninput = renderBatchTags;
+batchTagSelect.onchange = () => {
+  for (const item of state.products) {
+    if (item.tagIds?.includes(batchTagSelect.value)) selectedProducts.delete(item.id);
+  }
+  renderBatchTags();
+};
+byId('batch-tag-all').onclick = () => {
+  for (const item of batchTagMatches()) selectedProducts.add(item.id);
+  renderBatchTags();
+};
+byId('batch-tag-clear').onclick = () => { selectedProducts.clear(); renderBatchTags(); };
+byId('batch-tag-form').onsubmit = async (event) => {
+  event.preventDefault();
+  const tagId = batchTagSelect.value;
+  const productIds = [...selectedProducts];
+  if (busy || !tagId || !productIds.length) return;
+  batchError('batch-tag-error');
+  byId('batch-tag-save').disabled = true;
+  let changed = 0;
+  await mutate('批次加標籤', (next) => {
+    if (!activeTagMap(next).has(tagId)) throw new Error('標籤已變動，請關閉後重新選擇。');
+    for (const id of productIds) {
+      const product = productBy(next.products, id);
+      if (!product || product.archived) throw new Error('已選商品有變動，請關閉後重新勾選。');
+      if (product.tagIds?.includes(tagId)) continue;
+      (product.tagIds ??= []).push(tagId);
+      changed++;
+    }
+  }, '', () => {
+    batchTagDialog.close();
+    notify(changed ? '已為 ' + changed + ' 項商品加入標籤。' : '選取的商品都已有此標籤。');
+  }, (message) => batchError('batch-tag-error', message));
+  updateBatchTagCount();
+};
 
 function settings(data) {
   const require = (valid) => { if (!valid) throw new Error('設定檔格式錯誤，或套組含有無效單品。'); };

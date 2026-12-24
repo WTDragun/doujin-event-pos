@@ -9,10 +9,10 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=1.3.0">
+  <link rel="stylesheet" href="styles.css?v=1.4.0">
   <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
   <script defer src="assets/lucide.min.js"></script>
-  <script defer src="app.js?v=1.3.0"></script>
+  <script defer src="app.js?v=1.4.0"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -69,7 +69,7 @@
     </section>
     <section id="inventory" class="page" hidden>
       <header class="section-heading page-heading"><div><h1>商品管理</h1><p>新增商品、設定套組，並核對現場庫存。</p></div><div class="action-group"><button id="reconcile-open" class="button" type="button"><i data-lucide="clipboard-check"></i>快速盤點</button><button id="new-product" class="button primary" type="button"><i data-lucide="plus"></i>新增商品</button></div></header>
-      <div class="panel"><header class="panel-header"><h2>商品與庫存</h2><div class="action-group"><button id="import" class="button" type="button"><i data-lucide="upload"></i>匯入設定檔</button><button id="export" class="button" type="button"><i data-lucide="download"></i>匯出設定檔</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></header><div id="inventory-list"></div></div>
+      <div class="panel"><header class="panel-header"><h2>商品與庫存</h2><div class="action-group"><button id="batch-create-open" class="button" type="button">批次建檔</button><button id="batch-tag-open" class="button" type="button">批次加標籤</button><button id="import" class="button" type="button"><i data-lucide="upload"></i>匯入設定檔</button><button id="export" class="button" type="button"><i data-lucide="download"></i>匯出設定檔</button><input id="import-file" type="file" accept=".json,application/json" hidden></div></header><div id="inventory-list"></div></div>
       <div class="panel report-panel">
         <header class="panel-header"><h2>裝置備份</h2><div class="action-group">
           <button id="backup-download" class="button" type="button"><i data-lucide="download"></i>下載完整備份</button>
@@ -113,6 +113,33 @@
       <footer class="audit-actions"><button type="button" id="reset-data" class="button">重設此裝置資料</button></footer>
     </section>
   </main>
+  <dialog id="batch-create" class="batch-dialog" aria-labelledby="batch-create-title">
+    <form id="batch-create-form">
+      <header class="dialog-header"><h2 id="batch-create-title">批次建檔</h2><button type="button" class="icon-button" data-close="batch-create" aria-label="關閉"><i data-lucide="x"></i></button></header>
+      <div class="editor-body">
+        <p class="muted">用試算表填寫範本後存成 UTF-8 CSV。價格和採購數量填整數，多個標籤用「、」分隔。</p>
+        <div class="action-group"><button id="batch-template" class="button" type="button">下載 CSV 範本</button></div>
+        <label>選擇商品 CSV<input id="batch-create-file" type="file" accept=".csv,text/csv"></label>
+        <p id="batch-create-error" class="error" role="alert" hidden></p>
+        <div id="batch-create-preview" hidden><p id="batch-create-summary" class="muted"></p><div id="batch-create-list" class="batch-list"></div></div>
+      </div>
+      <footer class="dialog-footer"><button type="button" class="button" data-close="batch-create">取消</button><button id="batch-create-save" type="submit" class="button primary" disabled>確認新增</button></footer>
+    </form>
+  </dialog>
+  <dialog id="batch-tag" class="batch-dialog" aria-labelledby="batch-tag-title">
+    <form id="batch-tag-form">
+      <header class="dialog-header"><h2 id="batch-tag-title">批次加標籤</h2><button type="button" class="icon-button" data-close="batch-tag" aria-label="關閉"><i data-lucide="x"></i></button></header>
+      <div class="editor-body">
+        <label>要加入的標籤<select id="batch-tag-select" required></select></label>
+        <p id="batch-tag-help" class="muted" hidden>先到任一商品的編輯視窗建立標籤。</p>
+        <label>搜尋商品<input id="batch-tag-search" type="search" autocomplete="off" placeholder="品名"></label>
+        <div class="action-group"><button id="batch-tag-all" class="button compact" type="button">全選搜尋結果</button><button id="batch-tag-clear" class="button compact" type="button">清除勾選</button></div>
+        <div id="batch-tag-list" class="batch-list"></div>
+        <p id="batch-tag-error" class="error" role="alert" hidden></p>
+      </div>
+      <footer class="dialog-footer"><output id="batch-tag-count" class="muted"></output><button id="batch-tag-save" type="submit" class="button primary" disabled>套用標籤</button></footer>
+    </form>
+  </dialog>
   <dialog id="checkout-sheet" aria-labelledby="cart-heading"></dialog>
   <dialog id="editor" aria-labelledby="editor-title"><form id="product-form">
     <header class="dialog-header"><h2 id="editor-title">新增商品</h2><button class="icon-button" type="button" data-close="editor" aria-label="關閉"><i data-lucide="x"></i></button></header>
