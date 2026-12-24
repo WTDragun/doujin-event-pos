@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.2.3';
+const VERSION = '1.2.4';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
 const kinds = ['吊飾', '立牌', '明信片', '貼紙'];
@@ -1526,9 +1526,43 @@ if ('serviceWorker' in navigator) {
     offlineReady = true;
     offlineStatus();
   };
-  if (worker.controller) markReady();
-  worker.ready.then(markReady);
-  worker.register('./sw.js').catch(() => {
+  const update = byId('app-update');
+  let lastCheck = Date.now();
+  const isNewer = (candidate) => {
+    if (typeof candidate !== 'string' || !/^\d+\.\d+\.\d+$/.test(candidate)) return false;
+    const current = VERSION.split('.').map(Number);
+    const changed = candidate.split('.').map(Number).findIndex((part, index) => part !== current[index]);
+    return changed >= 0 && Number(candidate.split('.')[changed]) > current[changed];
+  };
+  function checkController() {
+    const controller = worker.controller;
+    if (!controller) return;
+    markReady();
+    const channel = new MessageChannel();
+    const timer = setTimeout(() => channel.port1.close(), 2000);
+    channel.port1.onmessage = ({ data }) => {
+      clearTimeout(timer);
+      channel.port1.close();
+      if (worker.controller === controller) update.hidden = !isNewer(data?.version);
+    };
+    controller.postMessage({ type: 'app-version' }, [channel.port2]);
+  }
+  update.onclick = async () => {
+    if (busy) return notify('資料儲存中，完成後再更新。');
+    if (!await confirmAction('重新載入新版？', '重新載入會清除購物車和未儲存的輸入。', '更新 App')) return;
+    if (!busy) location.reload();
+  };
+  worker.addEventListener('controllerchange', checkController);
+  checkController();
+  worker.register('./sw.js', { updateViaCache: 'none' }).then((registration) => {
+    function checkForUpdate() {
+      if (!navigator.onLine || document.hidden || Date.now() - lastCheck < 60000) return;
+      lastCheck = Date.now();
+      registration.update().catch(() => {});
+    }
+    document.addEventListener('visibilitychange', checkForUpdate);
+    window.addEventListener('online', () => { lastCheck = 0; checkForUpdate(); });
+  }).catch(() => {
     if (!offlineReady) offlineStatus('離線功能未啟用');
   });
 } else offlineStatus('離線功能未啟用');

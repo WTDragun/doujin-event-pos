@@ -9,10 +9,10 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=1.2.4">
   <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
   <script defer src="assets/lucide.min.js"></script>
-  <script defer src="app.js"></script>
+  <script defer src="app.js?v=1.2.4"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -29,6 +29,7 @@
   <header class="topbar">
     <div class="top-title"><i data-lucide="store"></i><span>攤位工作台</span><small id="app-version"></small></div>
     <div class="top-actions">
+      <button type="button" class="button compact" id="app-update" hidden>更新</button>
       <button type="button" class="button compact" id="install" hidden><i data-lucide="download"></i>安裝</button>
       <span class="status"><b></b><span id="offline-status">準備離線功能</span></span>
     </div>

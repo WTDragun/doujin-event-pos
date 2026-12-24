@@ -26,6 +26,6 @@
 
 ## 本機開發
 
-在專案根目錄執行 `python -m http.server 8080`，開啟 <http://localhost:8080/>。Service Worker 需要 HTTPS 或 localhost。核心樣式、程式、圖示和示範縮圖都可從離線快取載入。發布新版時更新 `app.js` 的 `VERSION` 與 `sw.js` 的 `CACHE`。
+在專案根目錄執行 `python -m http.server 8080`，開啟 <http://localhost:8080/>。Service Worker 需要 HTTPS 或 localhost。核心樣式、程式、圖示和示範縮圖都可從離線快取載入。發布新版時同步更新 `app.js`、`sw.js` 的 `VERSION` 和 `index.html` 內 CSS、JS 網址的版本參數。連線開啟時會先讀取網站版本，離線時使用最後安裝成功的版本。
 
 圖示採用 Lucide 0.468.0，授權見 `assets/LUCIDE-LICENSE`。示範商品圖由內建 ImageGen 生成。
