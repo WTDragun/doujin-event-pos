@@ -102,3 +102,23 @@ body:has(#checkout-sheet[open]){overflow:hidden}
   #checkout-sheet .cash-key{min-height:40px}
   #checkout-sheet .cash-keypad{gap:4px;margin-bottom:6px}
 }
+
+.catalog-filters{display:grid;gap:7px;margin-bottom:12px}
+.catalog-filters>.muted{font-size:12px}
+.filter-row{display:flex;align-items:start;gap:7px;min-width:0}
+.filter-row>span{flex:0 0 3em;padding-top:8px;font-size:12px;color:var(--muted);font-weight:750}
+.filter-row .filters{min-width:0;max-width:100%}
+.filter-row .filter{min-height:34px}
+.category:empty{display:none}
+.tag-field{margin:0;padding:8px 10px 10px;border:1px solid var(--line);border-radius:9px;min-width:0}
+.tag-field legend{font-size:13px;font-weight:750;padding:0 4px}
+.tag-picker-row{display:flex;gap:6px}
+.tag-picker-row select{flex:1;width:0}
+.selected-tags{display:flex;gap:5px;flex-wrap:wrap;margin-block:6px}
+.selected-tags button{white-space:normal;text-align:left}
+.tag-field summary{cursor:pointer;color:var(--accent-dark);font-size:13px;padding:5px 0}
+.tag-form{display:grid;gap:7px;padding-top:3px}
+.tag-groups{display:flex;flex-wrap:wrap;gap:5px}
+.tag-groups label{display:flex;align-items:center;gap:4px;padding:4px 6px;background:var(--bg);border-radius:6px}
+.tag-groups input{margin:0;accent-color:var(--accent)}
+@media(max-width:650px){.filter-row .filters{flex-wrap:nowrap;overflow:auto;padding:2px 3px 5px}.filter-row .filter{flex:none}}

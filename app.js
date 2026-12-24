@@ -2,10 +2,18 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.1.2';
+const VERSION = '1.2.0';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
-const categories = ['新刊', '既刊', '周邊', '套組'];
+const kinds = ['吊飾', '立牌', '明信片', '貼紙'];
+const workGroups = new Map([
+  ['Hololive', ['0期生', '1期生', '2期生', '3期生', '4期生', '5期生', '6期生', 'GAMERS', 'DEV_IS',
+    'EN 1期生', 'EN 2期生', 'EN 3期生', 'EN 4期生', 'ID 1期生', 'ID 2期生', 'ID 3期生', '畢業生']],
+  ['Pokemon', ['訓練家', ...['一般', '火', '水', '電', '草', '冰', '格鬥', '毒', '地面', '飛行', '超能力', '蟲',
+    '岩石', '幽靈', '龍', '惡', '鋼', '妖精'].map((type) => type + '屬性')]],
+  ['蔚藍檔案', ['三一', '格黑娜', '千年', '阿拜多斯', '百鬼夜行', '山海經', '赤冬', '瓦爾基麗', 'SRT', '阿里烏斯']],
+  ['原創', []], ['其他二創', []],
+]);
 const demo = {
   'demo-moonlit': 'assets/moonlit.webp',
   'demo-astral': 'assets/astral.webp',
@@ -41,7 +49,7 @@ function seed() {
     products: [
       { id: 'demo-moonlit', name: '月下漫遊・插畫新刊', category: '新刊', price: 350, initial: 24 },
       { id: 'demo-astral', name: '星圖手記・插畫本', category: '既刊', price: 250, initial: 16 },
-      { id: 'demo-stand', name: '小葵・壓克力立牌', category: '周邊', price: 180, initial: 8 },
+      { id: 'demo-stand', name: '小葵・壓克力立牌', category: '周邊', kind: '立牌', price: 180, initial: 8 },
       { id: 'demo-bundle', name: '月下漫遊・新刊套組', category: '套組', price: 480, recipe: [
         { id: 'demo-moonlit', quantity: 1 }, { id: 'demo-stand', quantity: 1 },
       ] },
@@ -57,6 +65,8 @@ const cart = new Map();
 let state;
 let view = 'pos';
 let filter = '';
+let workFilter = '';
+let groupFilter = '';
 let tagFilter = '';
 let reportFilter;
 let writable = true;
@@ -117,14 +127,16 @@ async function mutate(action, change, success, afterSave, onError = notify) {
       const next = readState();
       const before = structuredClone(next.products);
       const eventsBefore = structuredClone(next.events ?? []);
+      const tagsBefore = structuredClone(next.tagCatalog ?? []);
       const effect = change(next);
       const products = recordChanges(before, next.products);
       const events = recordChanges(eventsBefore, next.events ?? []);
+      const tagChanges = recordChanges(tagsBefore, next.tagCatalog ?? []);
       const productOrder = productOrderChange(before, next.products);
-      if (products.length || events.length || productOrder || effect?.checkoutId || effect?.saleChange) {
+      if (products.length || events.length || tagChanges.length || productOrder || effect?.checkoutId || effect?.saleChange) {
         (next.audit ??= []).unshift({
           id: uid(), at: new Date().toISOString(), action, operator: byId('audit-operator').value.trim(),
-          products, events, productOrder, ...effect,
+          products, events, tagChanges, productOrder, ...effect,
         });
       }
       try {
@@ -220,35 +232,66 @@ function keepFocus(renderContent) {
   }
 }
 
+const productKind = (item) => item.kind ?? (kinds.includes(item.category) ? item.category : '');
+const availableTags = (data) => (data.tagCatalog ?? []).filter((tag) => !tag.archived);
+const activeTagMap = (data) => new Map(availableTags(data).map((tag) => [tag.id, tag]));
+
+function groupsFor(work, tags) {
+  return [...new Set([...(workGroups.get(work) ?? []), ...tags.filter((tag) => tag.work === work).flatMap((tag) => tag.groups)])];
+}
+
+function productTags(item, definitions) {
+  const tags = (item.tagIds ?? []).map((id) => definitions.get(id)).filter(Boolean);
+  return [...tags, ...(item.tags ?? []).map((name) => ({ id: 'legacy:' + searchKey(name), name, groups: [] }))];
+}
+
+function filterButtons(container, options, value, onChange) {
+  byId(container).replaceChildren(...['', ...options].map((option) =>
+    el('button', { type: 'button', class: 'filter', 'aria-pressed': String(option === value),
+      'data-focus-key': container + '-' + option, onclick: () => { onChange(option); renderPOS(); } }, option || '全部')));
+}
+
 function renderPOS() {
   keepFocus(() => {
     const active = state.products.filter((item) => !item.archived);
     const event = activeEvent(state);
     byId('pos-event').textContent = event ? '場次 · ' + event.name : '尚未開場';
-    const allCategories = [...new Set([...categories, ...active.map((item) => item.category)])];
-    const tags = new Map(active.flatMap((item) => (item.tags ?? []).map((tag) => [searchKey(tag), tag])));
+    const definitions = activeTagMap(state);
+    const groupOptions = groupsFor(workFilter, [...definitions.values()]);
+    if (!groupOptions.includes(groupFilter)) groupFilter = '';
+    const items = active.map((item) => ({ item, tags: productTags(item, definitions) }));
+    const inWork = items.filter(({ item, tags }) => {
+      if (!workFilter) return true;
+      if (groupFilter) return tags.some((tag) => tag.work === workFilter && tag.groups.includes(groupFilter));
+      return item.work === workFilter || tags.some((tag) => tag.work === workFilter);
+    });
     const tagSelect = byId('tag-filter');
+    const tags = new Map(inWork.flatMap(({ tags }) => tags.filter((tag) => (!workFilter || !tag.work || tag.work === workFilter) &&
+      (!groupFilter || tag.groups.includes(groupFilter))).map((tag) => [tag.id, tag.name])));
     if (!tags.has(tagFilter)) tagFilter = '';
     tagSelect.replaceChildren(el('option', { value: '' }, '所有標籤'), ...[...tags]
       .sort((first, second) => first[1].localeCompare(second[1], 'zh-TW'))
-      .map(([key, label]) => el('option', { value: key }, label)));
+      .map(([id, label]) => el('option', { value: id }, label)));
     tagSelect.value = tagFilter;
     tagSelect.disabled = !tags.size;
-    if (filter && !allCategories.includes(filter)) filter = '';
     const terms = searchKey(byId('product-search').value).trim().split(/\s+/).filter(Boolean);
-    const shown = active.filter((item) => {
-      const itemTags = (item.tags ?? []).map(searchKey);
+    const shown = inWork.filter(({ item, tags }) => {
+      const names = tags.map(({ name }) => searchKey(name));
       const name = searchKey(item.name);
-      return (!filter || item.category === filter) && (!tagFilter || itemTags.includes(tagFilter)) &&
-        terms.every((term) => term.startsWith('#') ? itemTags.some((tag) => tag.includes(term.slice(1)))
-          : name.includes(term) || itemTags.some((tag) => tag.includes(term)));
+      return (!filter || productKind(item) === filter) && (!tagFilter || tags.some(({ id }) => id === tagFilter)) &&
+        terms.every((term) => term.startsWith('#') ? names.some((tag) => tag.includes(term.slice(1)))
+          : name.includes(term) || names.some((tag) => tag.includes(term)));
     });
     const current = order(state.products);
-    byId('filters').replaceChildren(...['', ...allCategories].map((category) =>
-      el('button', { type: 'button', class: 'filter', 'aria-pressed': String(filter === category),
-        'data-focus-key': 'filter-' + category, onclick: () => { filter = category; renderPOS(); } }, category || '全部')));
+    filterButtons('filters', kinds, filter, (kind) => { filter = kind; });
+    filterButtons('work-filters', [...workGroups.keys()], workFilter, (work) => {
+      if (workFilter !== work) { groupFilter = ''; tagFilter = ''; }
+      workFilter = work;
+    });
+    byId('group-filter-row').hidden = !workFilter || !groupOptions.length;
+    filterButtons('group-filters', groupOptions, groupFilter, (group) => { groupFilter = group; tagFilter = ''; });
     byId('product-count').textContent = shown.length + ' 項商品';
-    byId('products').replaceChildren(...shown.map((item) => {
+    byId('products').replaceChildren(...shown.map(({ item, tags }) => {
       const addable = sellable(item, state.products);
       const stock = addable ? bookStock(item, state.products) : 0;
       const unit = item.type === 'bundle' ? ' 組' : ' 件';
@@ -258,8 +301,9 @@ function renderPOS() {
         'aria-label': item.name + '，' + money(item.price) + '，' + stockLabel,
         onclick: () => adjustCart(item.id, 1) },
       photo(item, 'product-photo'), el('div', { class: 'product-info' },
-        el('span', { class: 'category' }, item.category), el('strong', { class: 'product-name' }, item.name),
-        item.tags?.length > 0 && el('span', { class: 'product-tags' }, item.tags.map((tag) => '#' + tag).join(' ')),
+        el('span', { class: 'category' }, [productKind(item), item.work].filter(Boolean).join(' · ') || (item.type === 'bundle' ? '套組' : '')),
+        el('strong', { class: 'product-name' }, item.name),
+        tags.length > 0 && el('span', { class: 'product-tags' }, tags.map(({ name }) => '#' + name).join(' ')),
         el('span', { class: 'product-bottom' }, el('strong', { class: 'price' }, money(item.price)),
           quantity > 0 && el('span', { class: 'quantity-tag' }, '已選 ' + quantity))));
       const minus = focusKey(button(null, () => adjustCart(item.id, -1), 'icon-button subtract', 'minus'), 'remove-' + item.id);
@@ -457,7 +501,7 @@ function renderInventory() {
       receiptSummary(item.reconciliation.received, item.initial);
     const inferredBonus = totals.get(item.id)?.bonus ?? 0;
     return el('div', { class: 'inventory-row' }, el('div', { class: 'row-title' }, photo(item, 'thumb'),
-      el('div', {}, el('strong', {}, item.name), el('br'), el('small', {}, item.category + ' · ' + money(item.price) + ' · ' + detail),
+      el('div', {}, el('strong', {}, item.name), el('br'), el('small', {}, [productKind(item), item.work, money(item.price), detail].filter(Boolean).join(' · ')),
         inferredBonus > 0 && el('small', { class: 'reconcile-note' }, '依負庫存銷售推估贈送 ' + number.format(inferredBonus) + ' 件'),
         checked && el('small', { class: 'reconcile-note' }, checked))), controls);
   })));
@@ -594,6 +638,114 @@ let editing = null;
 let editorImage = '';
 let imageTask = 0;
 
+const editorTagSelect = byId('editor-tag-select');
+const tagEdit = byId('tag-definition');
+const tagName = byId('tag-name');
+const tagWork = byId('tag-work');
+const extraGroups = byId('extra-groups');
+let selectedTagIds = new Set();
+let legacyTags = new Map();
+let editingTag = null;
+
+function selectOptions(select, options, placeholder, value = '') {
+  select.replaceChildren(el('option', { value: '' }, placeholder), ...options.map((option) => el('option', { value: option }, option)));
+  select.value = value;
+}
+
+function renderSelectedTags(value = editorTagSelect.value) {
+  const definitions = activeTagMap(state);
+  const oldLabels = state.products.filter((item) => !item.archived).flatMap((item) => item.tags ?? []);
+  const options = new Map(definitions);
+  for (const name of oldLabels) {
+    const id = 'legacy:' + searchKey(name);
+    options.set(id, { id, name });
+  }
+  for (const [id, name] of legacyTags) options.set(id, { id, name });
+  const ordered = [...options.values()].sort((a, b) =>
+    Number(Boolean(fields.work.value) && b.work === fields.work.value) - Number(Boolean(fields.work.value) && a.work === fields.work.value) ||
+    a.name.localeCompare(b.name, 'zh-TW'));
+  editorTagSelect.replaceChildren(el('option', { value: '' }, '從下拉選取標籤'), ...ordered.map((tag) =>
+    el('option', { value: tag.id }, tag.name + (tag.work ? ' · ' + tag.work : ''))));
+  editorTagSelect.value = options.has(value) ? value : '';
+  byId('editor-tag-edit').disabled = !definitions.has(editorTagSelect.value);
+  const selected = [...selectedTagIds, ...legacyTags.keys()];
+  byId('selected-tags').replaceChildren(...selected.filter((id) => options.has(id)).map((id) => {
+    const tag = options.get(id);
+    const remove = button(tag.name + ' ×', () => {
+      selectedTagIds.delete(id);
+      legacyTags.delete(id);
+      renderSelectedTags(editorTagSelect.value === id ? '' : editorTagSelect.value);
+    }, 'button compact');
+    remove.setAttribute('aria-label', '移除標籤 ' + tag.name);
+    return remove;
+  }));
+}
+
+function showTagGroups(selected = []) {
+  const work = tagWork.value;
+  byId('extra-groups-label').hidden = !work;
+  byId('tag-groups').replaceChildren(...groupsFor(work, availableTags(state)).map((group) =>
+    el('label', {}, el('input', { type: 'checkbox', value: group, checked: selected.includes(group) }), group)));
+}
+
+function prepareTagEditor(tag = null) {
+  editingTag = tag;
+  tagEdit.querySelector('summary').textContent = tag ? '編輯標籤' : '新增標籤';
+  tagName.value = tag?.name ?? '';
+  selectOptions(tagWork, [...workGroups.keys()], '通用標籤', tag?.work ?? fields.work.value);
+  extraGroups.value = '';
+  showTagGroups(tag?.groups);
+}
+
+editorTagSelect.onchange = () => {
+  const id = editorTagSelect.value;
+  if (id.startsWith('legacy:')) legacyTags.set(id, editorTagSelect.selectedOptions[0].textContent);
+  else if (id) selectedTagIds.add(id);
+  renderSelectedTags(id);
+};
+fields.work.onchange = () => {
+  if (!tagEdit.open) prepareTagEditor();
+  renderSelectedTags();
+};
+tagWork.onchange = () => { extraGroups.value = ''; showTagGroups(); };
+byId('editor-tag-edit').onclick = () => {
+  const tag = activeTagMap(state).get(editorTagSelect.value);
+  if (!tag) return;
+  prepareTagEditor(tag);
+  tagEdit.open = true;
+  tagName.focus();
+};
+byId('tag-cancel').onclick = () => { tagEdit.open = false; prepareTagEditor(); };
+tagName.onkeydown = (event) => { if (event.key === 'Enter') { event.preventDefault(); byId('tag-save').click(); } };
+extraGroups.onkeydown = tagName.onkeydown;
+byId('tag-save').onclick = () => {
+  const name = tagName.value.trim();
+  if (!name || name.length > 40) return editorError('請輸入有效的標籤名稱。');
+  const work = tagWork.value;
+  const checked = [...byId('tag-groups').querySelectorAll('input:checked')].map((input) => input.value);
+  const groups = work ? [...new Set([...checked, ...extraGroups.value.split(/[,、，]/).map((group) => group.trim()).filter(Boolean)])] : [];
+  if (groups.length > 40 || groups.some((group) => group.length > 32)) return editorError('次分類名稱最多 32 字，每個標籤最多 40 個次分類。');
+  const original = editingTag;
+  const draft = { id: original?.id ?? uid(), name, work, groups };
+  editorError();
+  mutate(original ? '編輯標籤' : '新增標籤', (next) => {
+    const catalog = next.tagCatalog ??= [];
+    if (catalog.some((tag) => !tag.archived && tag.id !== draft.id && tag.work === work && searchKey(tag.name) === searchKey(name))) {
+      throw new Error('這個作品下已有同名標籤，請從下拉選取。');
+    }
+    const current = productBy(catalog, draft.id);
+    if (original && JSON.stringify(original) !== JSON.stringify(current)) throw new Error('這個標籤已變更，請重新開啟。');
+    if (current) Object.assign(current, draft);
+    else catalog.push(draft);
+  }, '', () => {
+    selectedTagIds.add(draft.id);
+    legacyTags.delete('legacy:' + searchKey(name));
+    tagEdit.open = false;
+    prepareTagEditor();
+    renderSelectedTags(draft.id);
+  }, editorError);
+};
+
 function editorError(message = '') {
   byId('editor-error').textContent = message;
   byId('editor-error').hidden = !message;
@@ -604,9 +756,6 @@ function editorType() {
   byId('recipe-field').hidden = !bundle;
   byId('initial-field').hidden = bundle;
   fields.initial.disabled = bundle;
-  fields.category.readOnly = bundle;
-  if (bundle) fields.category.value = '套組';
-  else if (fields.category.value === '套組') fields.category.value = '周邊';
   for (const row of byId('recipe').querySelectorAll('[data-part]')) {
     const [check, count] = row.querySelectorAll('input');
     check.disabled = !bundle;
@@ -630,12 +779,15 @@ function editProduct(item = null) {
   fields.type.value = item?.type || 'single';
   fields.type.disabled = Boolean(item);
   fields.name.value = item?.name || '';
-  fields.tags.value = (item?.tags ?? []).join('、');
-  fields.category.value = item?.category || '新刊';
+  selectOptions(fields.kind, kinds, '未分類', item ? productKind(item) : '');
+  selectOptions(fields.work, [...workGroups.keys()], '未分類', item?.work);
+  selectedTagIds = new Set(item?.tagIds ?? []);
+  legacyTags = new Map((item?.tags ?? []).map((name) => ['legacy:' + searchKey(name), name]));
+  tagEdit.open = false;
+  prepareTagEditor();
+  renderSelectedTags('');
   fields.price.value = item?.price ?? '';
   fields.initial.value = item?.initial ?? 0;
-  const options = [...new Set([...categories, ...state.products.filter((product) => !product.archived).map((product) => product.category)])];
-  byId('category-options').replaceChildren(...options.filter((category) => category !== '套組').map((category) => el('option', { value: category })));
   const singles = state.products.filter((product) => !product.archived && product.type === 'single');
   byId('recipe').replaceChildren(...singles.map((single) => {
     const part = item?.recipe?.find(({ id }) => id === single.id);
@@ -704,19 +856,22 @@ form.onsubmit = (event) => {
   event.preventDefault();
   const name = fields.name.value.trim();
   const type = fields.type.value;
-  const category = fields.category.value.trim();
-  const tags = [...new Map(fields.tags.value.split(/[,、，\n]/).map((tag) => tag.trim())
-    .filter(Boolean).map((tag) => [searchKey(tag), tag])).values()];
+  const kind = fields.kind.value;
+  const work = fields.work.value;
+  const category = type === 'bundle' ? '套組' : (kind || editing?.category || '其他');
+  const tags = [...legacyTags.values()];
   const price = Number(fields.price.value);
   const initial = Number(fields.initial.value);
   const recipe = [...byId('recipe').querySelectorAll('[data-part]')].filter((row) => row.querySelector('input').checked)
     .map((row) => ({ id: row.dataset.part, quantity: Number(row.querySelector('input[type=number]').value) }));
-  if (!name || !category || (type === 'single' && category === '套組')) return editorError('請填寫有效的品名及分類。');
+  if (!name) return editorError('請填寫商品名稱。');
   if (type === 'bundle' && (!recipe.length || recipe.some((part) => !integer(part.quantity) || !part.quantity))) return editorError('請勾選單品，並輸入每項單品的數量。');
-  const draft = { id: editing?.id || uid(), name, type, category, price, image: editorImage, tags };
+  const draft = { id: editing?.id || uid(), name, type, category, kind, work, price, image: editorImage, tags, tagIds: [...selectedTagIds] };
   mutate(editing ? '編輯商品' : '新增商品', (next) => {
     const current = productBy(next.products, draft.id);
     if (editing && (!current || current.archived)) throw new Error('此商品已不存在。');
+    const definitions = activeTagMap(next);
+    if (draft.tagIds.some((id) => !definitions.has(id))) throw new Error('標籤已變更，請重新開啟商品。');
     if (type === 'bundle') {
       if (recipe.some((part) => {
         const single = productBy(next.products, part.id);
@@ -729,7 +884,7 @@ form.onsubmit = (event) => {
     }
     if (current) Object.assign(current, draft);
     else next.products.push(draft);
-  }, '已儲存商品', () => byId('editor').close());
+  }, '已儲存商品', () => byId('editor').close(), editorError);
 };
 document.querySelectorAll('[data-close]').forEach((node) => {
   node.onclick = () => byId(node.dataset.close).close();
@@ -747,9 +902,24 @@ function download(name, content, type) {
 function settings(data) {
   const require = (valid) => { if (!valid) throw new Error('設定檔格式錯誤，或套組含有無效單品。'); };
   require(data?.version === 1 && Array.isArray(data.products));
+  const validId = (id) => typeof id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(id);
+  const knownTags = new Set();
+  const knownNames = new Set();
+  require(data.tagCatalog === undefined || Array.isArray(data.tagCatalog));
+  const tagCatalog = (data.tagCatalog ?? []).map((tag) => {
+    require(tag && validId(tag.id) && !knownTags.has(tag.id) && typeof tag.name === 'string' && tag.name.trim() && tag.name.length <= 40);
+    require(tag.work === '' || workGroups.has(tag.work));
+    require(Array.isArray(tag.groups) && tag.groups.length <= 40 && (tag.work || !tag.groups.length) &&
+      tag.groups.every((group) => typeof group === 'string' && group.trim() && group.length <= 32));
+    const key = tag.work + ':' + searchKey(tag.name.trim());
+    require(!knownNames.has(key));
+    knownTags.add(tag.id);
+    knownNames.add(key);
+    return { id: tag.id, name: tag.name.trim(), work: tag.work, groups: [...new Set(tag.groups.map((group) => group.trim()))] };
+  });
   const ids = new Set();
   const products = data.products.map((item) => {
-    require(item && typeof item.id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(item.id) && !ids.has(item.id));
+    require(item && validId(item.id) && !ids.has(item.id));
     ids.add(item.id);
     require(typeof item.name === 'string' && item.name.trim() && item.name.length <= 80);
     require(typeof item.category === 'string' && item.category.trim() && item.category.length <= 20);
@@ -761,6 +931,18 @@ function settings(data) {
       require(Array.isArray(item.tags) && item.tags.every((tag) => typeof tag === 'string' && tag.trim()) &&
         item.tags.join('、').length <= 160);
       result.tags = item.tags.map((tag) => tag.trim());
+    }
+    if (item.kind !== undefined) {
+      require(item.kind === '' || kinds.includes(item.kind));
+      result.kind = item.kind;
+    }
+    if (item.work !== undefined) {
+      require(item.work === '' || workGroups.has(item.work));
+      result.work = item.work;
+    }
+    if (item.tagIds !== undefined) {
+      require(Array.isArray(item.tagIds) && item.tagIds.every((id) => knownTags.has(id)));
+      result.tagIds = [...new Set(item.tagIds)];
     }
     if (item.type === 'single') {
       require(result.category !== '套組' && integer(item.initial) && Number.isSafeInteger(item.stock));
@@ -776,29 +958,46 @@ function settings(data) {
   });
   const singles = new Set(products.filter((item) => item.type === 'single').map((item) => item.id));
   require(products.every((item) => !item.recipe || item.recipe.every((part) => singles.has(part.id))));
-  return products;
+  return { products, tagCatalog };
 }
 
 byId('export').onclick = () => {
-  const products = settings({ version: 1, products: state.products.filter((item) => !item.archived) });
-  download('doujin-pos-settings.json', JSON.stringify({ version: 1, products }, null, 2), 'application/json');
+  const catalog = settings({ version: 1, products: state.products.filter((item) => !item.archived), tagCatalog: availableTags(state) });
+  download('doujin-pos-settings.json', JSON.stringify({ version: 1, ...catalog }, null, 2), 'application/json');
 };
 byId('import').onclick = () => byId('import-file').click();
 byId('import-file').onchange = async (event) => {
   const file = event.target.files[0];
   event.target.value = '';
   if (!file) return;
-  let imported;
+  let catalog;
   try {
     if (file.size > 8 * 1024 * 1024) throw new Error('設定檔過大，請縮小商品圖片後再試。');
-    imported = settings(JSON.parse(await file.text()));
+    catalog = settings(JSON.parse(await file.text()));
   } catch (error) {
     return notify(error instanceof SyntaxError ? '無法解析 JSON 設定檔。' : error.message);
   }
+  const { products: imported, tagCatalog } = catalog;
   if (!await confirmAction('匯入商品設定？', '將以檔案中的 ' + imported.length + ' 項商品與庫存取代目前清單，並清空購物車。既有銷售紀錄會保留。', '匯入並取代')) return;
   mutate('匯入商品設定', (next) => {
     const ids = new Set(imported.map((item) => item.id));
     if (next.products.some((item) => ids.has(item.id) && item.type !== productBy(imported, item.id).type)) throw new Error('同一商品識別碼的類型不同，無法匯入。');
+    const localTags = next.tagCatalog ??= [];
+    const tagIds = new Map();
+    for (const incoming of tagCatalog) {
+      const sameId = productBy(localTags, incoming.id);
+      const sameName = localTags.find((tag) => !tag.archived && tag.work === incoming.work && searchKey(tag.name) === searchKey(incoming.name));
+      if (sameId && sameName && sameId !== sameName) throw new Error('匯入的標籤與既有標籤衝突，請先調整名稱。');
+      const match = sameId ?? sameName;
+      if (match) {
+        Object.assign(match, { ...incoming, id: match.id });
+        if (match.archived) delete match.archived;
+      } else localTags.push(incoming);
+      tagIds.set(incoming.id, match?.id ?? incoming.id);
+    }
+    for (const item of imported) {
+      if (item.tagIds) item.tagIds = item.tagIds.map((id) => tagIds.get(id));
+    }
     const archived = next.products.filter((item) => !ids.has(item.id)).map((item) => ({ ...item, image: '', archived: true }));
     next.products = [...imported.map((item) => ({ ...productBy(next.products, item.id), ...item, archived: false })), ...archived];
   }, '已匯入商品設定', clearCart);
@@ -1049,6 +1248,30 @@ function reverseEventChanges(next, changes) {
   }
 }
 
+function reverseTagChanges(next, changes) {
+  for (const { id, name, created, fields } of changes) {
+    const tag = productBy(next.tagCatalog ?? [], id);
+    if (!tag || (created && tag.archived) ||
+        fields.some(({ key, after }) => JSON.stringify(tag[key]) !== JSON.stringify(after))) {
+      throw new Error('標籤「' + name + '」已有後續變更，請先撤回相關操作。');
+    }
+    if (created) {
+      tag.archived = true;
+      continue;
+    }
+    for (const { key, before } of fields) {
+      if (before === undefined) delete tag[key];
+      else tag[key] = structuredClone(before);
+    }
+  }
+  const tags = activeTagMap(next);
+  if (next.products.some((item) => !item.archived && item.tagIds?.some((id) => !tags.has(id)))) {
+    throw new Error('有商品仍引用要撤回的標籤，請先調整相關商品。');
+  }
+  const keys = [...tags.values()].map((tag) => tag.work + ':' + searchKey(tag.name));
+  if (new Set(keys).size !== keys.length) throw new Error('撤回後會有同名標籤，請先調整相關標籤。');
+}
+
 async function reverseAudit(entry) {
   if (entry.checkoutId) {
     const sale = state.sales.find(({ id }) => id === entry.checkoutId);
@@ -1070,6 +1293,7 @@ async function reverseAudit(entry) {
     } else {
       if (entry.products.length || entry.productOrder) reverseProducts(next, entry);
       reverseEventChanges(next, entry.events ?? []);
+      reverseTagChanges(next, entry.tagChanges ?? []);
     }
     return effect;
   }, '已撤回操作並新增紀錄');
@@ -1101,7 +1325,7 @@ function renderAudit() {
         const field = fields.find((change) => change.key === key);
         if (field?.before !== undefined) changes.push(label + ' ' + field.before + ' → ' + field.after);
       }
-      for (const [key, label] of [['category', '分類'], ['recipe', '套組內容'], ['image', '圖片']]) {
+      for (const [key, label] of [['kind', '商品種類'], ['work', '作品'], ['tagIds', '標籤'], ['recipe', '套組內容'], ['image', '圖片']]) {
         if (fields.some((field) => field.key === key && field.before !== undefined)) changes.push(label + '已變更');
       }
       const tags = fields.find(({ key }) => key === 'tags');
@@ -1115,6 +1339,7 @@ function renderAudit() {
           sale?.eventId ? eventById(state, sale.eventId)?.name : entry.events.map(({ name }) => name).join('、')),
         original && el('small', { class: 'reconcile-note' }, '對應操作 · ' + auditTitle(original) + ' · ' + new Date(original.at).toLocaleString('zh-TW')),
         details.length > 0 && el('details', {}, el('summary', {}, details.length + ' 項商品'), el('ul', {}, ...details)),
+        entry.tagChanges?.length > 0 && el('small', { class: 'reconcile-note' }, entry.tagChanges.map(({ name }) => name).join('、')),
         entry.productOrder && el('small', { class: 'reconcile-note' }, '商品順序已變更')),
       reversedLabel ? el('span', { class: 'muted' }, '已撤回') : button('撤回', () => reverseAudit(entry), 'button'));
   }));
@@ -1220,6 +1445,8 @@ async function resetLocalData() {
     eventCloseForm.reset();
     clearCart();
     filter = '';
+    workFilter = '';
+    groupFilter = '';
     tagFilter = '';
     reportFilter = undefined;
     byId('product-search').value = '';

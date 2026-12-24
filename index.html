@@ -41,7 +41,12 @@
           <label class="search-label"><i data-lucide="search"></i><input id="product-search" type="search" placeholder="搜尋品名或標籤" aria-label="搜尋品名或標籤" autocomplete="off"></label>
           <select id="tag-filter" aria-label="商品標籤"><option value="">所有標籤</option></select>
         </div>
-        <div class="catalog-tools"><div id="filters" class="filters" aria-label="商品分類"></div><span id="product-count" class="muted"></span></div>
+        <div class="catalog-filters">
+          <div class="filter-row"><span>種類</span><div id="filters" class="filters" aria-label="商品種類"></div></div>
+          <div class="filter-row"><span>作品</span><div id="work-filters" class="filters" aria-label="作品分類"></div></div>
+          <div id="group-filter-row" class="filter-row" hidden><span>次分類</span><div id="group-filters" class="filters" aria-label="作品次分類"></div></div>
+          <span id="product-count" class="muted"></span>
+        </div>
         <div id="products" class="products"></div>
       </div>
       <aside id="checkout" class="checkout panel" aria-labelledby="cart-heading">
@@ -105,13 +110,26 @@
     <header class="dialog-header"><h2 id="editor-title">新增商品</h2><button class="icon-button" type="button" data-close="editor" aria-label="關閉"><i data-lucide="x"></i></button></header>
     <div class="editor-body">
       <label>商品名稱<input name="name" required maxlength="80"></label>
-      <label>標籤<input name="tags" maxlength="160" placeholder="用逗號分隔，例如新品、限量"></label>
       <div class="form-grid">
         <label>商品類型<select name="type"><option value="single">單品</option><option value="bundle">套組</option></select></label>
-        <label>分類<input name="category" list="category-options" maxlength="20" required><datalist id="category-options"></datalist></label>
+        <label>商品種類<select name="kind"></select></label>
+        <label>作品<select name="work"></select></label>
         <label>單價（NT$）<input name="price" type="number" inputmode="numeric" min="0" max="999999" step="1" required></label>
         <label id="initial-field">採購下單數量<input name="initial" type="number" inputmode="numeric" min="0" max="999999" step="1" required></label>
       </div>
+      <fieldset class="tag-field"><legend>標籤</legend>
+        <div class="tag-picker-row"><select id="editor-tag-select" aria-label="選擇標籤"></select><button id="editor-tag-edit" type="button" class="button compact">編輯標籤</button></div>
+        <div id="selected-tags" class="selected-tags"></div>
+        <details id="tag-definition"><summary>新增標籤</summary>
+          <div class="tag-form">
+            <label>標籤名稱<input id="tag-name" maxlength="40"></label>
+            <label>所屬作品<select id="tag-work"></select></label>
+            <div id="tag-groups" class="tag-groups" aria-label="標籤可加入的次分類"></div>
+            <label id="extra-groups-label">自訂次分類<input id="extra-groups" maxlength="100" placeholder="多個次分類以逗號分隔"></label>
+            <div class="action-group"><button id="tag-save" type="button" class="button compact primary">儲存標籤</button><button id="tag-cancel" type="button" class="button compact">取消</button></div>
+          </div>
+        </details>
+      </fieldset>
       <div id="recipe-field" hidden><h3>套組內容</h3><div id="recipe"></div></div>
       <div class="image-field"><div id="image-preview"></div><div><label for="product-image">商品圖片</label><input id="product-image" type="file" accept="image/*"><button id="remove-image" type="button" class="text-button">移除圖片</button></div></div>
       <p id="editor-error" class="error" role="alert" hidden></p>
