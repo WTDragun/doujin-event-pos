@@ -9,10 +9,10 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=1.6.0">
+  <link rel="stylesheet" href="styles.css?v=1.6.1">
   <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
   <script defer src="assets/lucide.min.js"></script>
-  <script defer src="app.js?v=1.6.0"></script>
+  <script defer src="app.js?v=1.6.1"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -43,9 +43,9 @@
           <select id="tag-filter" aria-label="商品標籤"><option value="">所有標籤</option></select>
         </div>
         <div class="catalog-filters">
-          <div class="filter-row"><span>種類</span><div id="filters" class="filters" aria-label="商品種類"></div></div>
           <div class="filter-row"><span>作品</span><div id="work-filters" class="filters" aria-label="作品分類"></div></div>
           <div id="group-filter-row" class="filter-row" hidden><span>次分類</span><div id="group-filters" class="filters" aria-label="作品次分類"></div></div>
+          <div id="kind-filter-row" class="filter-row"><span>種類</span><div id="filters" class="filters" aria-label="商品種類"></div></div>
           <span id="product-count" class="muted"></span>
         </div>
         <div id="products" class="products"></div>

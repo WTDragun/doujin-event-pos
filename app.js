@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.0';
+const VERSION = '1.6.1';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -290,6 +290,9 @@ function renderPOS() {
       if (groupFilters.length) return tags.some(matchesGroups);
       return item.work === workFilter || tags.some((tag) => tag.work === workFilter);
     });
+    const usedKinds = new Set(inWork.map(({ item }) => productKind(item)));
+    const kindOptions = workFilter ? kinds.filter((kind) => usedKinds.has(kind)) : kinds;
+    if (!kindOptions.includes(filter)) filter = '';
     const tagSelect = byId('tag-filter');
     const tags = new Map(inWork.flatMap(({ tags }) => tags.filter((tag) => (!workFilter || !tag.work || tag.work === workFilter) &&
       (!groupFilters.length || matchesGroups(tag))).map((tag) => [tag.id, tag.name])));
@@ -308,7 +311,6 @@ function renderPOS() {
           : name.includes(term) || names.some((tag) => tag.includes(term)));
     });
     const current = order(state.products);
-    filterButtons('filters', kinds, filter ? [filter] : [], (kind) => { filter = kind; });
     filterButtons('work-filters', [...workGroups.keys()], workFilter ? [workFilter] : [], (work) => {
       if (workFilter !== work) { groupFilters = []; tagFilter = ''; }
       workFilter = work;
@@ -321,6 +323,8 @@ function renderPOS() {
       else groupFilters = [...groupFilters, group];
       tagFilter = '';
     }, (group) => groupLabel(workFilter, group));
+    byId('kind-filter-row').hidden = !kindOptions.length;
+    filterButtons('filters', kindOptions, filter ? [filter] : [], (kind) => { filter = kind; });
     byId('product-count').textContent = shown.length + ' 項商品';
     byId('products').replaceChildren(...shown.map(({ item, tags }) => {
       const addable = sellable(item, state.products);
