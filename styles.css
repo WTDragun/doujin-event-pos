@@ -142,6 +142,9 @@ body:has(#checkout-sheet[open]){overflow:hidden}
 .batch-preview-item,.batch-dialog .batch-check{padding:8px 10px;border-bottom:1px solid var(--line);overflow-wrap:anywhere}
 .batch-list>:last-child{border-bottom:0}
 .batch-preview-item small{display:block;color:var(--muted);margin-top:2px}
+.batch-preview-item{display:flex;gap:9px;align-items:center}
+.batch-preview-item .thumb{width:45px;height:40px}
+.batch-preview-item>div{min-width:0}
 .batch-dialog .batch-check{display:flex;align-items:center;gap:8px;min-height:44px}
 .batch-check input{width:17px;height:17px;flex:none;accent-color:var(--accent)}
 #batch-tag-count{align-self:center;margin-right:auto;font-size:13px}

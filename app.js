@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.5.0';
+const VERSION = '1.6.0';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -1050,10 +1050,13 @@ function download(name, content, type) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-const batchColumns = ['品名', '單價', '採購下單數量', '商品種類', '作品', '標籤'];
+const batchColumns = ['品名', '單價', '採購下單數量', '商品種類', '作品', '標籤', '圖片檔名'];
 const batchCreateDialog = byId('batch-create');
 const batchCreateForm = byId('batch-create-form');
 const batchCreateSave = byId('batch-create-save');
+const batchImageInput = byId('batch-create-images');
+const batchPreviewUrls = new Map();
+let batchPreparation = null;
 let batchDraft = [];
 let batchRead = 0;
 
@@ -1118,7 +1121,9 @@ function csvProducts(contents) {
     const tags = [...new Map(get('標籤').split('、').map((name) => name.trim()).filter(Boolean)
       .map((name) => [searchKey(name), name])).values()];
     if (tags.some((tag) => tag.length > 40) || tags.length > 40) fail('每個標籤最多 40 字，每項商品最多 40 個標籤。');
-    drafts.push({ row, name, kind, work, price: decimal('單價'), initial: decimal('採購下單數量'), tags });
+    const imageName = get('圖片檔名');
+    if (/[\\/]/.test(imageName)) fail('圖片檔名請只填檔名和副檔名。');
+    drafts.push({ row, name, kind, work, price: decimal('單價'), initial: decimal('採購下單數量'), tags, imageName });
     if (drafts.length > 500) throw new Error('每次最多新增 500 項商品，請將 CSV 分檔。');
   }
   if (!drafts.length) throw new Error('CSV 裡沒有可新增的商品。');
@@ -1131,24 +1136,83 @@ function batchError(id, message = '') {
   target.hidden = !message;
 }
 
+function batchImages() {
+  const byName = new Map();
+  for (const file of batchImageInput.files) {
+    const key = searchKey(file.name);
+    byName.set(key, byName.has(key) ? null : file);
+  }
+  return byName;
+}
+
+function batchImageProblem(item, byName) {
+  if (!item.imageName) return '';
+  const file = byName.get(searchKey(item.imageName));
+  if (file === null) return '圖片檔名重複';
+  return file ? '' : '未選擇圖片';
+}
+
+function clearBatchPreview() {
+  for (const url of batchPreviewUrls.values()) URL.revokeObjectURL(url);
+  batchPreviewUrls.clear();
+}
+
+function batchPreview(file) {
+  if (!file) return null;
+  if (!batchPreviewUrls.has(file)) batchPreviewUrls.set(file, URL.createObjectURL(file));
+  return el('img', { class: 'thumb', alt: '', src: batchPreviewUrls.get(file) });
+}
+
+function batchImageStatus(message) {
+  const status = byId('batch-image-status');
+  status.textContent = message;
+  status.hidden = !message;
+}
+
 function showBatchDraft() {
+  const images = batchImages();
+  const withImages = batchDraft.filter((item) => item.imageName);
+  const problems = withImages.filter((item) => batchImageProblem(item, images));
   byId('batch-create-preview').hidden = !batchDraft.length;
-  batchCreateSave.disabled = !batchDraft.length || busy || !writable;
+  batchCreateSave.disabled = !batchDraft.length || problems.length > 0 || Boolean(batchPreparation) || busy || !writable;
+  byId('batch-create-file').disabled = Boolean(batchPreparation);
+  batchImageInput.disabled = Boolean(batchPreparation);
+  batchImageStatus(withImages.length ? '圖片已配對 ' + (withImages.length - problems.length) + '／' + withImages.length : '');
   byId('batch-create-summary').textContent = batchDraft.length + ' 項待新增' +
     (batchDraft.length > 30 ? ' · 以下顯示前 30 項' : '');
-  byId('batch-create-list').replaceChildren(...batchDraft.slice(0, 30).map((item) => el('div',
-    { class: 'batch-preview-item' }, el('strong', {}, item.name), el('small', {},
-      [money(item.price), '採購 ' + number.format(item.initial), item.kind, item.work, ...item.tags].filter(Boolean).join(' · ')))));
+  byId('batch-create-list').replaceChildren(...batchDraft.slice(0, 30).map((item) => {
+    const file = images.get(searchKey(item.imageName));
+    const issue = batchImageProblem(item, images);
+    return el('div', { class: 'batch-preview-item' }, batchPreview(file), el('div', {}, el('strong', {}, item.name),
+      el('small', {}, [money(item.price), '採購 ' + number.format(item.initial), item.kind, item.work, ...item.tags].filter(Boolean).join(' · ')),
+      item.imageName && el('small', { class: issue ? 'error' : 'muted' }, issue ? issue + ' · ' + item.imageName : item.imageName)));
+  }));
+  if (problems.length) {
+    const issues = problems.slice(0, 3).map((item) => '第 ' + item.row + ' 列 ' + batchImageProblem(item, images) + '（' + item.imageName + '）');
+    batchImageStatus('圖片已配對 ' + (withImages.length - problems.length) + '／' + withImages.length + ' · ' + issues.join('、'));
+  }
 }
 
 byId('batch-create-open').onclick = () => {
   batchRead++;
   batchDraft = [];
+  batchPreparation = null;
+  clearBatchPreview();
   batchCreateForm.reset();
   batchError('batch-create-error');
   showBatchDraft();
   icons();
   batchCreateDialog.showModal();
+};
+batchCreateDialog.addEventListener('close', () => {
+  if (batchCreateDialog.open) return;
+  batchPreparation = null;
+  clearBatchPreview();
+});
+batchImageInput.onchange = () => {
+  clearBatchPreview();
+  if (batchDraft.length) batchError('batch-create-error');
+  showBatchDraft();
 };
 byId('batch-template').onclick = () =>
   download('doujin-pos-products-template.csv', '\uFEFF' + batchColumns.join(',') + '\r\n', 'text/csv;charset=utf-8');
@@ -1177,31 +1241,48 @@ byId('batch-create-file').onchange = async ({ target }) => {
 
 batchCreateForm.onsubmit = async (event) => {
   event.preventDefault();
-  if (busy || !batchDraft.length) return;
+  if (batchCreateSave.disabled) return;
   const drafts = batchDraft;
+  const photos = batchImages();
+  const used = new Map(drafts.filter((item) => item.imageName).map((item) => [searchKey(item.imageName), item]));
+  const prepared = new Map();
+  const task = {};
+  batchPreparation = task;
   batchError('batch-create-error');
-  batchCreateSave.disabled = true;
-  let created = 0;
-  await mutate('批次建檔', (next) => {
-    verifyNewProducts(drafts, next.products);
-    const keys = new Map(availableTags(next).map((tag) => [tag.work + ':' + searchKey(tag.name), tag.id]));
-    for (const { name, kind, work, price, initial, tags } of drafts) {
-      const tagIds = tags.map((label) => {
-        const key = work + ':' + searchKey(label);
-        const existing = keys.get(key) ?? keys.get(':' + searchKey(label));
-        if (existing) return existing;
-        const id = uid();
-        (next.tagCatalog ??= []).push({ id, name: label, work, groups: [] });
-        keys.set(key, id);
-        return id;
-      });
-      next.products.push({ id: uid(), name, kind, work, category: kind || '其他', type: 'single', price,
-        initial, stock: initial, image: '', tags: [], tagIds });
-    }
-    created = drafts.length;
-  }, '', () => { batchCreateDialog.close(); notify('已新增 ' + created + ' 項商品。'); },
-  (message) => batchError('batch-create-error', message));
   showBatchDraft();
+  try {
+    for (const [key, item] of used) {
+      if (!batchCreateDialog.open || batchPreparation !== task) return;
+      batchImageStatus('正在處理圖片 ' + (prepared.size + 1) + '／' + used.size);
+      try { prepared.set(key, await compressImage(photos.get(key))); }
+      catch { throw new Error('第 ' + item.row + ' 列無法處理圖片「' + item.imageName + '」，請改用可開啟的 JPG、PNG 或 WebP。'); }
+    }
+    if (!batchCreateDialog.open || batchPreparation !== task) return;
+    await mutate('批次建檔', (next) => {
+      verifyNewProducts(drafts, next.products);
+      const keys = new Map(availableTags(next).map((tag) => [tag.work + ':' + searchKey(tag.name), tag.id]));
+      for (const { name, kind, work, price, initial, tags, imageName } of drafts) {
+        const tagIds = tags.map((label) => {
+          const key = work + ':' + searchKey(label);
+          const existing = keys.get(key) ?? keys.get(':' + searchKey(label));
+          if (existing) return existing;
+          const id = uid();
+          (next.tagCatalog ??= []).push({ id, name: label, work, groups: [] });
+          keys.set(key, id);
+          return id;
+        });
+        next.products.push({ id: uid(), name, kind, work, category: kind || '其他', type: 'single', price,
+          initial, stock: initial, image: prepared.get(searchKey(imageName)) ?? '', tags: [], tagIds });
+      }
+    }, '已新增 ' + drafts.length + ' 項商品。', () => batchCreateDialog.close(), (message) => batchError('batch-create-error', message));
+  } catch (error) {
+    if (batchCreateDialog.open && batchPreparation === task) batchError('batch-create-error', error.message);
+  } finally {
+    if (batchPreparation === task) {
+      batchPreparation = null;
+      if (batchCreateDialog.open) showBatchDraft();
+    }
+  }
 };
 
 const batchTagDialog = byId('batch-tag');

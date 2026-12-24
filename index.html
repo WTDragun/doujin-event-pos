@@ -9,10 +9,10 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=1.5.0">
+  <link rel="stylesheet" href="styles.css?v=1.6.0">
   <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
   <script defer src="assets/lucide.min.js"></script>
-  <script defer src="app.js?v=1.5.0"></script>
+  <script defer src="app.js?v=1.6.0"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -131,6 +131,9 @@
         <p class="muted">用試算表填寫範本後存成 UTF-8 CSV。價格和採購數量填整數，多個標籤用「、」分隔。</p>
         <div class="action-group"><button id="batch-template" class="button" type="button">下載 CSV 範本</button></div>
         <label>選擇商品 CSV<input id="batch-create-file" type="file" accept=".csv,text/csv"></label>
+        <label>選擇商品圖片<input id="batch-create-images" type="file" accept="image/*" multiple></label>
+        <p class="muted">在 CSV 的「圖片檔名」填入含副檔名的名稱，例如 stand-01.jpg。沒有圖片可留白。</p>
+        <p id="batch-image-status" class="muted" role="status" hidden></p>
         <p id="batch-create-error" class="error" role="alert" hidden></p>
         <div id="batch-create-preview" hidden><p id="batch-create-summary" class="muted"></p><div id="batch-create-list" class="batch-list"></div></div>
       </div>
