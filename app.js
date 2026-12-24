@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.2.0';
+const VERSION = '1.2.1';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
 const kinds = ['吊飾', '立牌', '明信片', '貼紙'];
@@ -66,7 +66,7 @@ let state;
 let view = 'pos';
 let filter = '';
 let workFilter = '';
-let groupFilter = '';
+let groupFilters = [];
 let tagFilter = '';
 let reportFilter;
 let writable = true;
@@ -236,8 +236,17 @@ const productKind = (item) => item.kind ?? (kinds.includes(item.category) ? item
 const availableTags = (data) => (data.tagCatalog ?? []).filter((tag) => !tag.archived);
 const activeTagMap = (data) => new Map(availableTags(data).map((tag) => [tag.id, tag]));
 
+function groupKey(work, group) {
+  return work === 'Pokemon' && workGroups.get(work).includes(group + '屬性') ? group + '屬性' : group;
+}
+
+function groupLabel(work, group) {
+  return work === 'Pokemon' && workGroups.get(work).includes(group) ? group.replace(/屬性$/, '') : group;
+}
+
 function groupsFor(work, tags) {
-  return [...new Set([...(workGroups.get(work) ?? []), ...tags.filter((tag) => tag.work === work).flatMap((tag) => tag.groups)])];
+  const saved = tags.filter((tag) => tag.work === work).flatMap((tag) => tag.groups.map((group) => groupKey(work, group)));
+  return [...new Set([...(workGroups.get(work) ?? []), ...saved])];
 }
 
 function productTags(item, definitions) {
@@ -245,10 +254,10 @@ function productTags(item, definitions) {
   return [...tags, ...(item.tags ?? []).map((name) => ({ id: 'legacy:' + searchKey(name), name, groups: [] }))];
 }
 
-function filterButtons(container, options, value, onChange) {
+function filterButtons(container, options, selected, onChange, label = (option) => option) {
   byId(container).replaceChildren(...['', ...options].map((option) =>
-    el('button', { type: 'button', class: 'filter', 'aria-pressed': String(option === value),
-      'data-focus-key': container + '-' + option, onclick: () => { onChange(option); renderPOS(); } }, option || '全部')));
+    el('button', { type: 'button', class: 'filter', 'aria-pressed': String(option ? selected.includes(option) : !selected.length),
+      'data-focus-key': container + '-' + option, onclick: () => { onChange(option); renderPOS(); } }, option ? label(option) : '全部')));
 }
 
 function renderPOS() {
@@ -258,16 +267,18 @@ function renderPOS() {
     byId('pos-event').textContent = event ? '場次 · ' + event.name : '尚未開場';
     const definitions = activeTagMap(state);
     const groupOptions = groupsFor(workFilter, [...definitions.values()]);
-    if (!groupOptions.includes(groupFilter)) groupFilter = '';
+    groupFilters = groupFilters.filter((group) => groupOptions.includes(group));
+    const matchesGroups = (tag) => tag.work === workFilter && groupFilters.every((group) =>
+      tag.groups.some((entry) => groupKey(tag.work, entry) === group));
     const items = active.map((item) => ({ item, tags: productTags(item, definitions) }));
     const inWork = items.filter(({ item, tags }) => {
       if (!workFilter) return true;
-      if (groupFilter) return tags.some((tag) => tag.work === workFilter && tag.groups.includes(groupFilter));
+      if (groupFilters.length) return tags.some(matchesGroups);
       return item.work === workFilter || tags.some((tag) => tag.work === workFilter);
     });
     const tagSelect = byId('tag-filter');
     const tags = new Map(inWork.flatMap(({ tags }) => tags.filter((tag) => (!workFilter || !tag.work || tag.work === workFilter) &&
-      (!groupFilter || tag.groups.includes(groupFilter))).map((tag) => [tag.id, tag.name])));
+      (!groupFilters.length || matchesGroups(tag))).map((tag) => [tag.id, tag.name])));
     if (!tags.has(tagFilter)) tagFilter = '';
     tagSelect.replaceChildren(el('option', { value: '' }, '所有標籤'), ...[...tags]
       .sort((first, second) => first[1].localeCompare(second[1], 'zh-TW'))
@@ -283,13 +294,19 @@ function renderPOS() {
           : name.includes(term) || names.some((tag) => tag.includes(term)));
     });
     const current = order(state.products);
-    filterButtons('filters', kinds, filter, (kind) => { filter = kind; });
-    filterButtons('work-filters', [...workGroups.keys()], workFilter, (work) => {
-      if (workFilter !== work) { groupFilter = ''; tagFilter = ''; }
+    filterButtons('filters', kinds, filter ? [filter] : [], (kind) => { filter = kind; });
+    filterButtons('work-filters', [...workGroups.keys()], workFilter ? [workFilter] : [], (work) => {
+      if (workFilter !== work) { groupFilters = []; tagFilter = ''; }
       workFilter = work;
     });
     byId('group-filter-row').hidden = !workFilter || !groupOptions.length;
-    filterButtons('group-filters', groupOptions, groupFilter, (group) => { groupFilter = group; tagFilter = ''; });
+    filterButtons('group-filters', groupOptions, groupFilters, (group) => {
+      if (!group) groupFilters = [];
+      else if (workFilter !== 'Pokemon') groupFilters = [group];
+      else if (groupFilters.includes(group)) groupFilters = groupFilters.filter((value) => value !== group);
+      else groupFilters = [...groupFilters, group];
+      tagFilter = '';
+    }, (group) => groupLabel(workFilter, group));
     byId('product-count').textContent = shown.length + ' 項商品';
     byId('products').replaceChildren(...shown.map(({ item, tags }) => {
       const addable = sellable(item, state.products);
@@ -684,8 +701,9 @@ function renderSelectedTags(value = editorTagSelect.value) {
 function showTagGroups(selected = []) {
   const work = tagWork.value;
   byId('extra-groups-label').hidden = !work;
+  const selectedKeys = selected.map((group) => groupKey(work, group));
   byId('tag-groups').replaceChildren(...groupsFor(work, availableTags(state)).map((group) =>
-    el('label', {}, el('input', { type: 'checkbox', value: group, checked: selected.includes(group) }), group)));
+    el('label', {}, el('input', { type: 'checkbox', value: group, checked: selectedKeys.includes(group) }), groupLabel(work, group))));
 }
 
 function prepareTagEditor(tag = null) {
@@ -723,7 +741,8 @@ byId('tag-save').onclick = () => {
   if (!name || name.length > 40) return editorError('請輸入有效的標籤名稱。');
   const work = tagWork.value;
   const checked = [...byId('tag-groups').querySelectorAll('input:checked')].map((input) => input.value);
-  const groups = work ? [...new Set([...checked, ...extraGroups.value.split(/[,、，]/).map((group) => group.trim()).filter(Boolean)])] : [];
+  const custom = extraGroups.value.split(/[,、，]/).map((group) => group.trim()).filter(Boolean);
+  const groups = work ? [...new Set([...checked, ...custom].map((group) => groupKey(work, group)))] : [];
   if (groups.length > 40 || groups.some((group) => group.length > 32)) return editorError('次分類名稱最多 32 字，每個標籤最多 40 個次分類。');
   const original = editingTag;
   const draft = { id: original?.id ?? uid(), name, work, groups };
@@ -1446,7 +1465,7 @@ async function resetLocalData() {
     clearCart();
     filter = '';
     workFilter = '';
-    groupFilter = '';
+    groupFilters = [];
     tagFilter = '';
     reportFilter = undefined;
     byId('product-search').value = '';
