@@ -9,10 +9,10 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=1.6.1">
+  <link rel="stylesheet" href="styles.css?v=1.6.2">
   <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
   <script defer src="assets/lucide.min.js"></script>
-  <script defer src="app.js?v=1.6.1"></script>
+  <script defer src="app.js?v=1.6.2"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -128,7 +128,7 @@
     <form id="batch-create-form">
       <header class="dialog-header"><h2 id="batch-create-title">批次建檔</h2><button type="button" class="icon-button" data-close="batch-create" aria-label="關閉"><i data-lucide="x"></i></button></header>
       <div class="editor-body">
-        <p class="muted">用試算表填寫範本後存成 UTF-8 CSV。價格和採購數量填整數，多個標籤用「、」分隔。</p>
+        <p class="muted">用試算表填寫範本後存成 UTF-8 CSV。價格和採購數量填整數，多個標籤可用頓號、逗號或換行分隔。</p>
         <div class="action-group"><button id="batch-template" class="button" type="button">下載 CSV 範本</button></div>
         <label>選擇商品 CSV<input id="batch-create-file" type="file" accept=".csv,text/csv"></label>
         <label>選擇商品圖片<input id="batch-create-images" type="file" accept="image/*" multiple></label>

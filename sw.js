@@ -1,7 +1,7 @@
 'use strict';
 
 const PREFIX = 'doujin-pos-shell-';
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const CACHE = PREFIX + VERSION;
 const SHELL = [
   './index.html', './manifest.json', './styles.css?v=' + VERSION, './app.js?v=' + VERSION,

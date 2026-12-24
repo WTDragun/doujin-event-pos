@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.1';
+const VERSION = '1.6.2';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -290,23 +290,26 @@ function renderPOS() {
       if (groupFilters.length) return tags.some(matchesGroups);
       return item.work === workFilter || tags.some((tag) => tag.work === workFilter);
     });
-    const usedKinds = new Set(inWork.map(({ item }) => productKind(item)));
-    const kindOptions = workFilter ? kinds.filter((kind) => usedKinds.has(kind)) : kinds;
-    if (!kindOptions.includes(filter)) filter = '';
     const tagSelect = byId('tag-filter');
-    const tags = new Map(inWork.flatMap(({ tags }) => tags.filter((tag) => (!workFilter || !tag.work || tag.work === workFilter) &&
-      (!groupFilters.length || matchesGroups(tag))).map((tag) => [tag.id, tag.name])));
+    const tagInScope = (tag) => (!workFilter || !tag.work || tag.work === workFilter) &&
+      (!groupFilters.length || matchesGroups(tag));
+    const tagKey = (tag) => searchKey(tag.name.trim());
+    const tags = new Map(inWork.flatMap(({ tags }) => tags.filter(tagInScope).map((tag) => [tagKey(tag), tag.name])));
     if (!tags.has(tagFilter)) tagFilter = '';
     tagSelect.replaceChildren(el('option', { value: '' }, '所有標籤'), ...[...tags]
       .sort((first, second) => first[1].localeCompare(second[1], 'zh-TW'))
       .map(([id, label]) => el('option', { value: id }, label)));
     tagSelect.value = tagFilter;
     tagSelect.disabled = !tags.size;
+    const matchingTags = tagFilter ? inWork.filter(({ tags }) => tags.some((tag) => tagInScope(tag) && tagKey(tag) === tagFilter)) : inWork;
+    const usedKinds = new Set(matchingTags.map(({ item }) => productKind(item)));
+    const kindOptions = workFilter || tagFilter ? kinds.filter((kind) => usedKinds.has(kind)) : kinds;
+    if (!kindOptions.includes(filter)) filter = '';
     const terms = searchKey(byId('product-search').value).trim().split(/\s+/).filter(Boolean);
-    const shown = inWork.filter(({ item, tags }) => {
+    const shown = matchingTags.filter(({ item, tags }) => {
       const names = tags.map(({ name }) => searchKey(name));
       const name = searchKey(item.name);
-      return (!filter || productKind(item) === filter) && (!tagFilter || tags.some(({ id }) => id === tagFilter)) &&
+      return (!filter || productKind(item) === filter) &&
         terms.every((term) => term.startsWith('#') ? names.some((tag) => tag.includes(term.slice(1)))
           : name.includes(term) || names.some((tag) => tag.includes(term)));
     });
@@ -1122,7 +1125,7 @@ function csvProducts(contents) {
       if (!/^\d+$/.test(value) || !integer(Number(value))) fail(column + '須為 0 至 ' + number.format(LIMIT) + ' 的整數。');
       return Number(value);
     };
-    const tags = [...new Map(get('標籤').split('、').map((name) => name.trim()).filter(Boolean)
+    const tags = [...new Map(get('標籤').split(/[、,，;；|｜\r\n]/).map((name) => name.replace(/^[#＃]\s*/, '').trim()).filter(Boolean)
       .map((name) => [searchKey(name), name])).values()];
     if (tags.some((tag) => tag.length > 40) || tags.length > 40) fail('每個標籤最多 40 字，每項商品最多 40 個標籤。');
     const imageName = get('圖片檔名');
@@ -1132,6 +1135,36 @@ function csvProducts(contents) {
   }
   if (!drafts.length) throw new Error('CSV 裡沒有可新增的商品。');
   return drafts;
+}
+
+function batchTagPlan(drafts, data) {
+  const byLabel = new Map();
+  const additions = [];
+  function remember(tag) {
+    const key = searchKey(tag.name.trim());
+    if (!byLabel.has(key)) byLabel.set(key, []);
+    byLabel.get(key).push(tag);
+  }
+  availableTags(data).forEach(remember);
+
+  const resolve = ({ row, work, tags }) => tags.map((name) => {
+    const matches = byLabel.get(searchKey(name)) ?? [];
+    const scoped = matches.find((tag) => tag.work === work);
+    const general = matches.find((tag) => !tag.work);
+    if (work && (scoped || general)) return scoped ?? general;
+    if (!work) {
+      const specific = matches.filter((tag) => tag.work);
+      if (specific.length === 1) return specific[0];
+      if (general) return general;
+      if (specific.length > 1) throw new Error('第 ' + row + ' 列的標籤「' + name + '」有多個同名作品標籤，請填寫作品。');
+    }
+    const created = { name, work, groups: [] };
+    remember(created);
+    additions.push(created);
+    return created;
+  });
+  const scopedAssignments = drafts.map((item) => item.work ? resolve(item) : null);
+  return { assignments: drafts.map((item, index) => scopedAssignments[index] ?? resolve(item)), additions };
 }
 
 function batchError(id, message = '') {
@@ -1236,6 +1269,7 @@ byId('batch-create-file').onchange = async ({ target }) => {
     catch { throw new Error('請將檔案另存為 UTF-8 CSV 再匯入。'); }
     const drafts = csvProducts(text);
     verifyNewProducts(drafts, state.products);
+    batchTagPlan(drafts, state);
     batchDraft = drafts;
     showBatchDraft();
   } catch (error) {
@@ -1264,17 +1298,13 @@ batchCreateForm.onsubmit = async (event) => {
     if (!batchCreateDialog.open || batchPreparation !== task) return;
     await mutate('批次建檔', (next) => {
       verifyNewProducts(drafts, next.products);
-      const keys = new Map(availableTags(next).map((tag) => [tag.work + ':' + searchKey(tag.name), tag.id]));
-      for (const { name, kind, work, price, initial, tags, imageName } of drafts) {
-        const tagIds = tags.map((label) => {
-          const key = work + ':' + searchKey(label);
-          const existing = keys.get(key) ?? keys.get(':' + searchKey(label));
-          if (existing) return existing;
-          const id = uid();
-          (next.tagCatalog ??= []).push({ id, name: label, work, groups: [] });
-          keys.set(key, id);
-          return id;
-        });
+      const { assignments, additions } = batchTagPlan(drafts, next);
+      for (const tag of additions) {
+        tag.id = uid();
+        (next.tagCatalog ??= []).push(tag);
+      }
+      for (const [index, { name, kind, work, price, initial, imageName }] of drafts.entries()) {
+        const tagIds = assignments[index].map(({ id }) => id);
         next.products.push({ id: uid(), name, kind, work, category: kind || '其他', type: 'single', price,
           initial, stock: initial, image: prepared.get(searchKey(imageName)) ?? '', tags: [], tagIds });
       }
