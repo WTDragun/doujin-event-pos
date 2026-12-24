@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.1.1';
+const VERSION = '1.1.2';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
 const categories = ['新刊', '既刊', '周邊', '套組'];
@@ -252,7 +252,7 @@ function renderPOS() {
       const addable = sellable(item, state.products);
       const stock = addable ? bookStock(item, state.products) : 0;
       const unit = item.type === 'bundle' ? ' 組' : ' 件';
-      const stockLabel = !addable ? '商品需更新' : '帳面 ' + number.format(stock) + unit;
+      const stockLabel = !addable ? '商品需更新' : number.format(stock) + unit;
       const quantity = cart.get(item.id) || 0;
       const add = el('button', { class: 'product-main', type: 'button', disabled: !addable, 'data-focus-key': 'add-' + item.id,
         'aria-label': item.name + '，' + money(item.price) + '，' + stockLabel,
@@ -265,15 +265,8 @@ function renderPOS() {
       const minus = focusKey(button(null, () => adjustCart(item.id, -1), 'icon-button subtract', 'minus'), 'remove-' + item.id);
       minus.setAttribute('aria-label', '減少一件 ' + item.name);
       minus.disabled = !quantity;
-      const loss = item.type === 'single' && focusKey(button('標記損耗／樣品 (−1)',
-        () => markLoss(item.id), 'loss-button'), 'loss-' + item.id);
-      if (loss) {
-        loss.disabled = !writable;
-        loss.setAttribute('aria-label', item.name + '，標記損耗或樣品，庫存減一');
-      }
-      const badge = addable && stock <= 0 ? stockLabel + ' · 備品' : stockLabel;
       return el('article', { class: 'product' + (quantity ? ' picked' : '') },
-        add, el('span', { class: 'stock-badge' + (stock <= 0 ? ' uncounted' : stock <= 5 ? ' low' : '') }, badge), minus, loss);
+        add, el('span', { class: 'stock-badge' + (stock <= 0 ? ' uncounted' : stock <= 5 ? ' low' : '') }, stockLabel), minus);
     }));
     if (!shown.length) byId('products').append(empty('package-open', '沒有符合的商品'));
     byId('cart-count').textContent = current.count;
@@ -290,7 +283,8 @@ function renderPOS() {
         onchange: ({ target }) => { if (target.value !== '') setCartQuantity(item.id, Number(target.value)); else target.value = quantity; },
         onkeydown: (event) => { if (event.key === 'Enter') event.target.blur(); },
       }), 'cart-quantity-' + item.id);
-      return el('div', { class: 'cart-line' }, el('div', {}, el('strong', {}, item.name), el('small', {}, money(item.price * quantity))),
+      return el('div', { class: 'cart-line' }, el('div', { class: 'row-title' }, photo(item, 'cart-thumb'),
+        el('div', {}, el('strong', {}, item.name), el('small', {}, money(item.price * quantity)))),
         el('div', { class: 'stepper' }, minus, count, plus));
     }));
     if (!current.lines.length) byId('cart-lines').append(empty('shopping-bag', '購物車是空的', '點選左側或上方商品開始點單'));
@@ -437,15 +431,6 @@ byId('pay').onclick = () => {
   });
 };
 
-function markLoss(id) {
-  return mutate('登記損耗／樣品', (next) => {
-    const item = productBy(next.products, id);
-    if (!item || item.archived || item.type !== 'single') throw new Error('此單品已不存在。');
-    item.stock -= 1;
-    item.damagedOrSampleCount = (item.damagedOrSampleCount ?? 0) + 1;
-  }, '已記錄 1 件損耗／樣品');
-}
-
 function receiptSummary(received, initial) {
   const bonus = received - initial;
   const difference = bonus < 0 ? '比下單少 ' + number.format(-bonus) + ' 件' : '廠商多送 ' + number.format(bonus) + ' 件';
@@ -493,19 +478,22 @@ function openReconciliation() {
   function updatePreview() {
     let filled = 0;
     let invalid = false;
+    let addedLoss = 0;
     let bonus = 0;
     let shortage = 0;
     for (const row of rows) {
-      const { input, preview, item, sold, loss, decrease, increase } = row;
+      const { input, lossInput, preview, item, sold, loss, decrease, increase } = row;
+      const newLoss = lossInput.valueAsNumber;
       const remaining = input.valueAsNumber;
       const valid = input.validity.valid && integer(remaining);
       decrease.disabled = !valid || remaining === 0;
       increase.disabled = input.validity.badInput || (valid && remaining === LIMIT);
-      invalid ||= !input.validity.valid;
+      invalid ||= !input.validity.valid || !lossInput.validity.valid;
+      if (integer(newLoss)) addedLoss += newLoss;
       preview.textContent = '';
       if (!valid) continue;
       filled++;
-      const received = sold + loss + remaining;
+      const received = sold + loss + (integer(newLoss) ? newLoss : 0) + remaining;
       const difference = received - item.initial;
       bonus += Math.max(0, difference);
       shortage += Math.max(0, -difference);
@@ -514,8 +502,9 @@ function openReconciliation() {
     let summary = '已填 ' + filled + '／' + rows.length + ' 項';
     if (filled) summary += ' · 廠商多送 ' + number.format(bonus) + ' 件';
     if (shortage) summary += ' · 比下單少 ' + number.format(shortage) + ' 件';
+    if (addedLoss) summary += ' · 新增損耗 ' + number.format(addedLoss) + ' 件';
     byId('reconcile-summary').textContent = summary;
-    save.disabled = busy || invalid || !filled;
+    save.disabled = busy || invalid || (!filled && !addedLoss);
   }
 
   list.replaceChildren(...products.map((item) => {
@@ -534,35 +523,46 @@ function openReconciliation() {
     decrease.setAttribute('aria-label', label + '減一');
     increase.setAttribute('aria-label', label + '加一');
     const preview = el('small', { class: 'reconcile-preview' });
-    rows.push({ item, sold, loss, input, preview, decrease, increase });
+    const lossInput = el('input', { type: 'number', class: 'reconcile-loss-input', inputmode: 'numeric',
+      min: 0, max: LIMIT, step: 1, placeholder: '0', 'aria-label': item.name + '本次損耗或樣品數量', oninput: updatePreview });
+    rows.push({ item, sold, loss, input, lossInput, preview, decrease, increase });
     return el('div', { class: 'inventory-row reconcile-row' },
       el('div', { class: 'row-title' }, photo(item, 'thumb'), el('div', {},
         el('strong', {}, item.name), el('small', { class: 'reconcile-note' },
           '售出 ' + number.format(sold) + ' · 損耗／樣品 ' + number.format(loss) + ' · 採購 ' + number.format(item.initial)),
         preview)),
-      el('div', { class: 'stepper' }, decrease, input, increase));
+      el('div', { class: 'reconcile-controls' }, el('div', { class: 'stepper' }, decrease, input, increase),
+        el('label', { class: 'reconcile-loss' }, '本次損耗／樣品', lossInput)));
   }));
 
   byId('reconcile-form').onsubmit = async (event) => {
     event.preventDefault();
-    const entered = rows.filter(({ input }) => input.value !== '')
-      .map(({ item, sold, loss, input }) => ({ item, sold, loss, remaining: input.valueAsNumber }));
-    if (busy || !entered.length || entered.some(({ remaining }) => !integer(remaining))) return;
+    if (busy || rows.some(({ input, lossInput }) => !input.validity.valid || !lossInput.validity.valid)) return;
+    const entered = rows.map(({ item, sold, loss, input, lossInput }) => ({
+      item, sold, loss, remaining: input.value === '' ? null : input.valueAsNumber,
+      newLoss: lossInput.value === '' ? 0 : lossInput.valueAsNumber,
+    })).filter(({ remaining, newLoss }) => remaining !== null || newLoss > 0);
+    if (!entered.length) return;
+    const counted = entered.filter(({ remaining }) => remaining !== null).length;
+    const lossTotal = sum(entered.map(({ newLoss }) => newLoss));
+    const result = [counted && '已校正 ' + counted + ' 項庫存', lossTotal && '已記錄 ' + lossTotal + ' 件損耗／樣品']
+      .filter(Boolean).join(' · ');
     feedback.hidden = true;
     save.disabled = true;
-    await mutate('快速盤點', (next) => {
+    await mutate(counted ? '快速盤點' : '登記損耗／樣品', (next) => {
       const latestTotals = soldTotals(next.sales);
-      for (const { item, sold, loss, remaining } of entered) {
+      for (const { item, sold, loss, remaining, newLoss } of entered) {
         const current = productBy(next.products, item.id);
         if (!current || current.archived || current.type !== 'single' || current.stock !== item.stock ||
             current.initial !== item.initial || (current.damagedOrSampleCount ?? 0) !== loss ||
             (latestTotals.get(item.id)?.quantity ?? 0) !== sold) {
           throw new Error('「' + item.name + '」的盤點資料已變動。請關閉並重新開啟盤點。');
         }
-        current.stock = remaining;
-        current.reconciliation = { remaining, received: sold + loss + remaining };
+        if (newLoss) current.damagedOrSampleCount = loss + newLoss;
+        current.stock = remaining ?? current.stock - newLoss;
+        if (remaining !== null) current.reconciliation = { remaining, received: sold + loss + newLoss + remaining };
       }
-    }, '已校正 ' + entered.length + ' 項庫存', () => dialog.close(), (message) => {
+    }, result, () => dialog.close(), (message) => {
       feedback.textContent = message;
       feedback.hidden = false;
     });

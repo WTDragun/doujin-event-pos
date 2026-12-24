@@ -15,8 +15,8 @@ dialog{position:fixed;inset:0;border:1px solid var(--line);border-radius:16px;wi
 @media(max-height:670px) and (min-width:651px){.checkout{position:static}.cart-lines{min-height:125px}}
 
 .stock-badge.uncounted{background:#e0f1ed;color:#21594f}
-.loss-button{display:block;width:100%;min-height:42px;margin:0;border:0;border-top:1px solid var(--line);border-radius:0 0 14px 14px;background:#fff;color:var(--muted);font-size:13px;font-weight:650;padding:5px 8px}
-.loss-button:hover:not(:disabled){background:var(--light);color:var(--accent-dark)}
+.cart-thumb{width:34px;height:34px;object-fit:cover;border-radius:7px;flex:none;font-size:12px}
+.cart-line .stepper{flex:none}
 .reconcile-note,.reconcile-preview{display:block;margin-top:3px}
 .reconcile-preview{color:#21594f;font-weight:700}
 .reconcile-preview:empty{display:none}
@@ -24,7 +24,9 @@ dialog{position:fixed;inset:0;border:1px solid var(--line);border-radius:16px;wi
 #reconcile-form{display:flex;flex-direction:column;max-height:90dvh}
 .reconcile-help{padding:12px 16px;color:var(--muted);font-size:14px;border-bottom:1px solid var(--line)}
 #reconcile-list{min-height:0;overflow:auto;overscroll-behavior:contain}
-.reconcile-row .stepper{margin-left:auto}
+.reconcile-controls{margin-left:auto;flex:none;display:grid;gap:5px}
+.reconcile-loss{display:flex;align-items:center;justify-content:flex-end;gap:6px;font-size:12px;color:var(--muted)}
+.reconcile-loss-input{width:61px;text-align:center}
 .reconcile-row .stepper .icon-button{width:44px;height:44px}
 .reconcile-input{width:82px;text-align:center;font-size:20px;font-weight:800;font-variant-numeric:tabular-nums;appearance:textfield}
 .reconcile-input::-webkit-inner-spin-button,.reconcile-input::-webkit-outer-spin-button{appearance:none;margin:0}

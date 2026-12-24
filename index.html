@@ -18,7 +18,7 @@
   <aside class="sidebar">
     <div class="brand"><span class="brand-icon"><i data-lucide="shopping-bag"></i></span><div><strong>Doujin<span>POS</span></strong><small>同人展攤位工作台</small></div></div>
     <nav aria-label="主選單">
-      <button type="button" class="nav-button selected" data-view="pos" aria-current="page"><i data-lucide="layout-grid"></i><span>快速結帳</span></button>
+      <button type="button" class="nav-button selected" data-view="pos" aria-current="page"><i data-lucide="layout-grid"></i><span>結帳</span></button>
       <button type="button" class="nav-button" data-view="inventory"><i data-lucide="package"></i><span>商品管理</span></button>
       <button type="button" class="nav-button" data-view="events"><i data-lucide="calendar-days"></i><span>活動分場</span></button>
       <button type="button" class="nav-button" data-view="sales"><i data-lucide="chart-no-axes-column-increasing"></i><span>銷售報表</span></button>
@@ -34,9 +34,9 @@
     </div>
   </header>
   <main id="main">
-    <section id="pos" class="pos-layout" aria-label="快速結帳">
+    <section id="pos" class="pos-layout" aria-label="結帳">
       <div class="catalog">
-        <header class="section-heading page-heading"><h1>快速結帳</h1><button type="button" id="pos-event" class="button compact"></button></header>
+        <header class="section-heading page-heading"><h1>結帳</h1><button type="button" id="pos-event" class="button compact"></button></header>
         <div class="catalog-search">
           <label class="search-label"><i data-lucide="search"></i><input id="product-search" type="search" placeholder="搜尋品名或標籤" aria-label="搜尋品名或標籤" autocomplete="off"></label>
           <select id="tag-filter" aria-label="商品標籤"><option value="">所有標籤</option></select>
@@ -121,7 +121,7 @@
   <dialog id="reconcile" aria-labelledby="reconcile-title">
     <form id="reconcile-form">
       <header class="dialog-header"><h2 id="reconcile-title">快速盤點</h2><button class="icon-button" type="button" data-close="reconcile" aria-label="關閉"><i data-lucide="x"></i></button></header>
-      <p class="reconcile-help">填入實際剩餘可售數量，包含可售展示品。賣完請填 0，留白的品項會跳過。</p>
+      <p class="reconcile-help">可填實際剩餘量、本次新增損耗，或同時填寫。實際剩餘量包含可售展示品，已無庫存請填 0。</p>
       <div id="reconcile-list"></div>
       <footer class="reconcile-footer">
         <p class="error" id="reconcile-error" role="alert" hidden></p>
