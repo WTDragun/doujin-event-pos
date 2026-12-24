@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.3';
+const VERSION = '1.6.4';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -13,6 +13,8 @@ const schoolLabels = new Map([
   ['赤冬聯邦學園', '赤冬'], ['女武神警察學園', '女武神'], ['SRT特殊學園', 'SRT'], ['奧利斯分校', '奧利斯'],
   ['高地人鐵道學園', '高地人'], ['狂獵藝術學院', '狂獵'], ['奧德賽海洋學園', '奧德賽'], ['克洛盧斯學園', '克洛盧斯'],
 ]);
+const schoolsByShortName = new Map([...schoolLabels].map(([school, shortName]) => [shortName, school]));
+const abydosTags = new Set(['星野', '小鳥遊星野', '白子', '砂狼白子', '白子*terror', '砂狼白子*terror']);
 const workGroups = new Map([
   ['Hololive', ['0期生', '1期生', '2期生', '3期生', '4期生', '5期生', '6期生', 'GAMERS', 'DEV_IS',
     'EN 1期生', 'EN 2期生', 'EN 3期生', 'EN 4期生', 'ID 1期生', 'ID 2期生', 'ID 3期生', '畢業生']],
@@ -250,6 +252,7 @@ const availableTags = (data) => (data.tagCatalog ?? []).filter((tag) => !tag.arc
 const activeTagMap = (data) => new Map(availableTags(data).map((tag) => [tag.id, tag]));
 
 function groupKey(work, group) {
+  if (work === '蔚藍檔案') return schoolsByShortName.get(group) ?? group;
   return work === 'Pokemon' && workGroups.get(work).includes(group + '屬性') ? group + '屬性' : group;
 }
 
@@ -263,9 +266,21 @@ function groupsFor(work, tags) {
   return [...new Set([...(workGroups.get(work) ?? []), ...saved])];
 }
 
+function inferredSchool(tag, productWork) {
+  const work = tag.work || productWork;
+  if (tag.groups.length || (work && work !== '蔚藍檔案')) return '';
+  const names = searchKey(tag.name).split(/[、,;|/\n]/);
+  return names.some((name) => abydosTags.has(name.replace(/\s+/g, '').replace(/^#/, '').replace(/\([^()]*\)$/, '')))
+    ? '阿拜多斯高中' : '';
+}
+
 function productTags(item, definitions) {
   const tags = (item.tagIds ?? []).map((id) => definitions.get(id)).filter(Boolean);
-  return [...tags, ...(item.tags ?? []).map((name) => ({ id: 'legacy:' + searchKey(name), name, groups: [] }))];
+  const legacy = (item.tags ?? []).map((name) => ({ id: 'legacy:' + searchKey(name), name, groups: [] }));
+  return [...tags, ...legacy].map((tag) => {
+    const school = inferredSchool(tag, item.work);
+    return school ? { ...tag, work: '蔚藍檔案', groups: [school] } : tag;
+  });
 }
 
 function filterButtons(container, options, selected, onChange, label = (option) => option) {
@@ -857,7 +872,8 @@ function prepareTagEditor(tag = null) {
   tagName.value = tag?.name ?? '';
   selectOptions(tagWork, [...workGroups.keys()], '通用標籤', tag?.work ?? fields.work.value);
   extraGroups.value = '';
-  showTagGroups(tag?.groups);
+  const school = tag && tagWork.value === '蔚藍檔案' ? inferredSchool(tag, tagWork.value) : '';
+  showTagGroups(school ? [school] : tag?.groups);
 }
 
 editorTagSelect.onchange = () => {
