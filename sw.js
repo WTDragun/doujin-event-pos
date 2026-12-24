@@ -1,7 +1,7 @@
 'use strict';
 
 const PREFIX = 'doujin-pos-shell-';
-const CACHE = PREFIX + '8';
+const CACHE = PREFIX + '9';
 const SHELL = [
   './index.html', './manifest.json', './styles.css', './app.js',
   './assets/lucide.min.js', './assets/icon-192.png', './assets/icon-512.png',
