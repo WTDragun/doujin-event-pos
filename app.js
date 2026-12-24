@@ -2,7 +2,8 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.2.5';
+const VERSION = '1.3.0';
+const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
 const kinds = ['吊飾', '立牌', '明信片', '貼紙'];
@@ -390,14 +391,21 @@ function clearCart() {
   byId('checkout-error').hidden = true;
 }
 
+let confirmPending = false;
+
 function confirmAction(title, message, label) {
+  if (confirmPending) return Promise.resolve(false);
   const dialog = byId('confirm');
   byId('confirm-title').textContent = title;
   byId('confirm-text').textContent = message;
   byId('confirm-ok').textContent = label;
   dialog.returnValue = '';
   dialog.showModal();
-  return new Promise((resolve) => dialog.addEventListener('close', () => resolve(dialog.returnValue === 'ok'), { once: true }));
+  confirmPending = true;
+  return new Promise((resolve) => dialog.addEventListener('close', () => {
+    confirmPending = false;
+    resolve(dialog.returnValue === 'ok');
+  }, { once: true }));
 }
 
 byId('cash').addEventListener('input', (event) => {
@@ -987,6 +995,131 @@ function settings(data) {
   return { products, tagCatalog };
 }
 
+function parseBackup(backup) {
+  const check = (valid) => { if (!valid) throw new Error('備份格式或資料有誤，請選擇此 App 匯出的完整備份。'); };
+  const text = (value) => typeof value === 'string';
+  const date = (value) => text(value) && Number.isFinite(Date.parse(value));
+  const signed = Number.isSafeInteger;
+  const count = (value) => signed(value) && value >= 0;
+  const positive = (value) => count(value) && value > 0;
+  const id = (value) => text(value) && /^[a-zA-Z0-9_-]{1,80}$/.test(value);
+  const list = (value, valid) => Array.isArray(value) && value.every(valid);
+  const optional = (value, valid) => value === undefined || valid(value);
+  const object = (value) => value && typeof value === 'object' && !Array.isArray(value);
+  function index(items) {
+    check(list(items, (item) => object(item) && id(item.id)));
+    const records = new Map(items.map((item) => [item.id, item]));
+    check(records.size === items.length);
+    return records;
+  }
+
+  check(backup?.format === BACKUP_FORMAT && backup.version === 1 && date(backup.exportedAt));
+  const data = backup.data;
+  check(object(data) && data.version === 1);
+  const products = index(data.products);
+  const sales = index(data.sales);
+  const events = index(data.events === undefined ? [] : data.events);
+  const tags = index(data.tagCatalog === undefined ? [] : data.tagCatalog);
+  const audit = index(data.audit === undefined ? [] : data.audit);
+  const single = (key) => products.get(key)?.type === 'single';
+  const part = (entry) => object(entry) && single(entry.id) && positive(entry.quantity);
+  const image = (value) => text(value) && (value === '' || Object.values(demo).includes(value) ||
+    (value.length <= 300000 && /^data:image\/(?:jpeg|png|webp);base64,[A-Za-z0-9+/]+={0,2}$/.test(value)));
+  const reconciliation = (value) => object(value) && count(value.remaining) && count(value.received);
+  const close = (value) => object(value) && date(value.at) && count(value.actual) &&
+    count(value.expected) && count(value.sales) && count(value.refunds) && value.refunds <= value.sales;
+  const productFields = { name: text, category: text, type: (value) => ['single', 'bundle'].includes(value), price: count,
+    image, initial: count, stock: signed, recipe: (value) => list(value, part), tags: (value) => list(value, text),
+    kind: (value) => value === '' || kinds.includes(value), work: (value) => value === '' || workGroups.has(value),
+    tagIds: (value) => list(value, (key) => tags.has(key)), archived: (value) => typeof value === 'boolean',
+    damagedOrSampleCount: count, reconciliation };
+  const eventFields = { name: text, opening: count, at: date, close, archived: productFields.archived };
+  const tagFields = { name: text, work: productFields.work, groups: (value) => list(value, text), archived: productFields.archived };
+  const knownFields = (record, fields) => Object.keys(record).every((key) => key === 'id' ||
+    (Object.hasOwn(fields, key) && fields[key](record[key])));
+  const patches = (changes, records, fields) => list(changes, (entry) => object(entry) && records.has(entry.id) &&
+    text(entry.name) && typeof entry.created === 'boolean' && list(entry.fields, (field) => object(field) &&
+      Object.hasOwn(fields, field.key) && optional(field.before, fields[field.key]) && optional(field.after, fields[field.key])));
+
+  for (const item of products.values()) {
+    check(knownFields(item, productFields) && text(item.name) && text(item.category) && count(item.price) && image(item.image));
+    check(item.type === 'single' ? count(item.initial) && signed(item.stock) :
+      item.type === 'bundle' && list(item.recipe, part) && item.recipe.length > 0);
+  }
+  for (const tag of tags.values()) check(knownFields(tag, tagFields) && text(tag.name) && tagFields.work(tag.work) && list(tag.groups, text));
+  for (const event of events.values()) {
+    check(knownFields(event, eventFields) && text(event.name) && count(event.opening) && date(event.at));
+    if (event.close) check(event.close.expected === event.opening + event.close.sales - event.close.refunds);
+  }
+  check([...events.values()].filter((event) => !event.archived && !event.close).length <= 1);
+  for (const sale of sales.values()) {
+    check(date(sale.at) && count(sale.total) && count(sale.cash) && sale.cash >= sale.total && optional(sale.voided, date));
+    check(optional(sale.eventId, (key) => events.has(key)) && optional(sale.bonusUsed, (value) => list(value, part)));
+    check(list(sale.lines, (line) => object(line) && products.has(line.id) && text(line.name) && count(line.price) &&
+      positive(line.quantity) && list(line.components, (component) => part(component) && count(component.amount)) &&
+      line.components.length > 0 && sum(line.components.map(({ amount }) => amount)) === line.price * line.quantity) &&
+      sale.lines.length > 0 && sum(sale.lines.map((line) => line.price * line.quantity)) === sale.total);
+    const issued = new Set(sale.lines.flatMap((line) => line.components.map(({ id }) => id)));
+    check((sale.bonusUsed ?? []).every((entry) => issued.has(entry.id)));
+  }
+  for (const entry of audit.values()) {
+    check(date(entry.at) && text(entry.action) && optional(entry.operator, text));
+    check(patches(entry.products, products, productFields) && optional(entry.events, (value) => patches(value, events, eventFields)) &&
+      optional(entry.tagChanges, (value) => patches(value, tags, tagFields)));
+    check(optional(entry.checkoutId, (key) => sales.has(key)) && optional(entry.reverses, (key) => key !== entry.id && audit.has(key)));
+    check(optional(entry.saleChange, (change) => object(change) && sales.has(change.id) && optional(change.before, date) && optional(change.after, date)));
+    check(optional(entry.productOrder, (order) => object(order) && list(order.before, (key) => products.has(key)) &&
+      list(order.after, (key) => products.has(key))));
+  }
+  settings({ version: 1, products: data.products.filter((item) => !item.archived), tagCatalog: availableTags(data) });
+  return backup;
+}
+
+byId('backup-download').onclick = () => {
+  try {
+    const exportedAt = new Date().toISOString();
+    const fileDate = new Date().toLocaleDateString('sv-SE');
+    const data = readState();
+    download('doujin-pos-backup-' + fileDate + '.json', JSON.stringify({ format: BACKUP_FORMAT, version: 1, exportedAt, data }), 'application/json');
+  } catch { notify('無法讀取這台裝置的資料，備份未建立。'); }
+};
+byId('backup-restore').onclick = () => byId('backup-file').click();
+byId('backup-file').onchange = async ({ target }) => {
+  const file = target.files[0];
+  target.value = '';
+  if (!file) return;
+  let backup;
+  let previous;
+  try {
+    if (file.size > 16 * 1024 * 1024) throw new Error('備份檔案過大，無法載入。');
+    backup = parseBackup(JSON.parse(await file.text()));
+    previous = localStorage.getItem(KEY);
+  } catch (error) {
+    return notify(error instanceof SyntaxError ? '無法解析備份 JSON。' : error.message);
+  }
+  if (busy || byId('confirm').open) return;
+  const { data, exportedAt } = backup;
+  const counts = data.products.filter((item) => !item.archived).length + ' 項商品、' + data.sales.length + ' 筆交易、' +
+    (data.events?.filter((event) => !event.archived).length ?? 0) + ' 個場次';
+  const summary = new Date(exportedAt).toLocaleString('zh-TW') + ' 的備份，含 ' + counts + '。還原會取代目前裝置資料。';
+  if (!await confirmAction('還原完整備份？', summary, '確認還原') || busy) return;
+  busy = true;
+  try {
+    const write = () => {
+      if (localStorage.getItem(KEY) !== previous) throw new Error('本機資料已變動，請重新確認還原。');
+      const content = JSON.stringify(data);
+      try { localStorage.setItem(KEY, content); } catch { throw new Error('還原未完成，請確認瀏覽器可用儲存空間。'); }
+      state = data;
+      writable = true;
+    };
+    if (navigator.locks) await navigator.locks.request(KEY, write);
+    else write();
+    resetWorkspaceView();
+    notify('已還原備份。');
+  } catch (error) { notify(error.message); }
+  finally { busy = false; render(); }
+};
+
 byId('export').onclick = () => {
   const catalog = settings({ version: 1, products: state.products.filter((item) => !item.archived), tagCatalog: availableTags(state) });
   download('doujin-pos-settings.json', JSON.stringify({ version: 1, ...catalog }, null, 2), 'application/json');
@@ -1450,6 +1583,19 @@ document.querySelectorAll('[data-view]').forEach((control) => {
   };
 });
 
+function resetWorkspaceView() {
+  eventOpenForm.reset();
+  eventCloseForm.reset();
+  clearCart();
+  filter = '';
+  workFilter = '';
+  groupFilters = [];
+  tagFilter = '';
+  reportFilter = undefined;
+  byId('product-search').value = '';
+  $('[data-view="pos"]').click();
+}
+
 async function resetLocalData() {
   if (busy || byId('confirm').open) return;
   const confirmed = await confirmAction('清空這台裝置的點貨資料？',
@@ -1467,16 +1613,7 @@ async function resetLocalData() {
     if (navigator.locks) await navigator.locks.request(KEY, write);
     else write();
     operator.value = '';
-    eventOpenForm.reset();
-    eventCloseForm.reset();
-    clearCart();
-    filter = '';
-    workFilter = '';
-    groupFilters = [];
-    tagFilter = '';
-    reportFilter = undefined;
-    byId('product-search').value = '';
-    $('[data-view="pos"]').click();
+    resetWorkspaceView();
     notify('已清空這台裝置的點貨資料。');
   } catch {
     notify('無法清空本機資料。請確認瀏覽器允許儲存後再試。');
