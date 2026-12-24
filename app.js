@@ -2,18 +2,22 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.2.4';
+const VERSION = '1.2.5';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
 const kinds = ['吊飾', '立牌', '明信片', '貼紙'];
+const schoolLabels = new Map([
+  ['阿拜多斯高中', '阿拜多斯'], ['格黑娜學園', '格黑娜'], ['千年科學學園', '千年'],
+  ['三一綜合學園', '三一'], ['百鬼夜行聯合學園', '百鬼夜行'], ['山海經高級中學', '山海經'],
+  ['赤冬聯邦學園', '赤冬'], ['女武神警察學園', '女武神'], ['SRT特殊學園', 'SRT'], ['奧利斯分校', '奧利斯'],
+  ['高地人鐵道學園', '高地人'], ['狂獵藝術學院', '狂獵'], ['奧德賽海洋學園', '奧德賽'], ['克洛盧斯學園', '克洛盧斯'],
+]);
 const workGroups = new Map([
   ['Hololive', ['0期生', '1期生', '2期生', '3期生', '4期生', '5期生', '6期生', 'GAMERS', 'DEV_IS',
     'EN 1期生', 'EN 2期生', 'EN 3期生', 'EN 4期生', 'ID 1期生', 'ID 2期生', 'ID 3期生', '畢業生']],
   ['Pokemon', ['訓練家', ...['一般', '火', '水', '電', '草', '冰', '格鬥', '毒', '地面', '飛行', '超能力', '蟲',
     '岩石', '幽靈', '龍', '惡', '鋼', '妖精'].map((type) => type + '屬性')]],
-  ['蔚藍檔案', ['阿拜多斯高中', '格黑娜學園', '千年科學學園', '三一綜合學園', '百鬼夜行聯合學園',
-    '山海經高級中學', '赤冬聯邦學園', '女武神警察學園', 'SRT特殊學園', '奧利斯分校', '高地人鐵道學園',
-    '狂獵藝術學院', '奧德賽海洋學園', '克洛盧斯學園']],
+  ['蔚藍檔案', [...schoolLabels.keys()]],
   ['原創', []], ['其他二創', []],
 ]);
 const demo = {
@@ -243,6 +247,7 @@ function groupKey(work, group) {
 }
 
 function groupLabel(work, group) {
+  if (work === '蔚藍檔案') return schoolLabels.get(group) ?? group;
   return work === 'Pokemon' && workGroups.get(work).includes(group) ? group.replace(/屬性$/, '') : group;
 }
 
