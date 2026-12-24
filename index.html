@@ -9,10 +9,10 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=1.4.0">
+  <link rel="stylesheet" href="styles.css?v=1.5.0">
   <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
   <script defer src="assets/lucide.min.js"></script>
-  <script defer src="app.js?v=1.4.0"></script>
+  <script defer src="app.js?v=1.5.0"></script>
 </head>
 <body>
   <aside class="sidebar">
@@ -37,7 +37,7 @@
   <main id="main">
     <section id="pos" class="pos-layout" aria-label="結帳">
       <div class="catalog">
-        <header class="section-heading page-heading"><h1>結帳</h1><button type="button" id="pos-event" class="button compact"></button></header>
+        <header class="section-heading page-heading"><h1>結帳</h1><div class="action-group"><button type="button" id="pos-event" class="button compact"></button><button type="button" id="held-open" class="button compact" aria-haspopup="dialog" hidden></button></div></header>
         <div class="catalog-search">
           <label class="search-label"><i data-lucide="search"></i><input id="product-search" type="search" placeholder="搜尋品名或標籤" aria-label="搜尋品名或標籤" autocomplete="off"></label>
           <select id="tag-filter" aria-label="商品標籤"><option value="">所有標籤</option></select>
@@ -53,7 +53,7 @@
       <aside id="checkout" class="checkout panel" aria-labelledby="cart-heading">
         <header class="cart-header"><div><span class="cart-icon"><i data-lucide="shopping-cart"></i></span><h2 id="cart-heading">結帳明細</h2><span class="cart-count tabular-nums" id="cart-count">0</span></div><div><button id="clear-cart" type="button" class="icon-button" aria-label="清空購物車" title="清空購物車"><i data-lucide="trash-2"></i></button><button id="checkout-close" type="button" class="icon-button" aria-label="關閉結帳面板" hidden><i data-lucide="x"></i></button></div></header>
         <div id="cart-lines" class="cart-lines"></div>
-        <div class="payment">
+        <div class="payment" id="checkout-payment">
           <div class="total"><span>應收金額</span><strong id="total" class="tabular-nums">NT$ 0</strong></div>
           <label for="cash">實收現金</label>
           <div class="cash-input"><span>NT$</span><input id="cash" type="text" inputmode="none" maxlength="12" autocomplete="off" placeholder="0"></div>
@@ -62,7 +62,18 @@
           <div class="change" id="change-box" aria-live="polite"><span id="change-label">應找零</span><strong id="change" class="tabular-nums">NT$ 0</strong></div>
           <p id="cart-warning" class="error" role="status" hidden></p>
           <p id="checkout-error" class="error" role="alert" hidden></p>
-          <button type="button" id="pay" class="button primary pay"><i data-lucide="check"></i>確認結帳</button>
+          <div class="checkout-actions">
+            <button type="button" id="hold-cart" class="button"><i data-lucide="pause"></i>暫掛</button>
+            <button type="button" id="pay" class="button primary pay"><i data-lucide="check"></i>確認結帳</button>
+          </div>
+        </div>
+        <div id="checkout-result" class="checkout-result" hidden>
+          <div class="receipt-change"><span>應找零</span><strong id="receipt-change" class="tabular-nums"></strong></div>
+          <dl class="receipt-totals">
+            <div><dt>應收金額</dt><dd id="receipt-total"></dd></div>
+            <div><dt>實收現金</dt><dd id="receipt-cash"></dd></div>
+          </dl>
+          <button type="button" id="next-sale" class="button primary pay">下一筆</button>
         </div>
       </aside>
       <button type="button" id="cart-jump" class="button primary" aria-haspopup="dialog" aria-controls="checkout-sheet" hidden><i data-lucide="shopping-cart"></i><span></span><i data-lucide="chevron-up"></i></button>
@@ -139,6 +150,12 @@
       </div>
       <footer class="dialog-footer"><output id="batch-tag-count" class="muted"></output><button id="batch-tag-save" type="submit" class="button primary" disabled>套用標籤</button></footer>
     </form>
+  </dialog>
+  <dialog id="held-orders" aria-labelledby="held-title">
+    <header class="dialog-header"><h2 id="held-title">暫掛單</h2><button type="button" class="icon-button" data-close="held-orders" aria-label="關閉"><i data-lucide="x"></i></button></header>
+    <p id="held-warning" class="reconcile-help" hidden>請先暫掛或結清目前的購物車，再叫回其他單。</p>
+    <div id="held-list"></div>
+    <p id="held-error" class="error held-error" role="alert" hidden></p>
   </dialog>
   <dialog id="checkout-sheet" aria-labelledby="cart-heading"></dialog>
   <dialog id="editor" aria-labelledby="editor-title"><form id="product-form">

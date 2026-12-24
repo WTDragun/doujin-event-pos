@@ -123,6 +123,18 @@ body:has(#checkout-sheet[open]){overflow:hidden}
 .tag-groups input{margin:0;accent-color:var(--accent)}
 
 #app-update:not([hidden]) + #install{display:none}
+.checkout-actions{display:flex;gap:7px}
+.checkout-actions .pay{flex:1}
+.checkout-result{padding:16px;padding-bottom:max(16px,env(safe-area-inset-bottom))}
+.receipt-change{padding:14px;border-radius:12px;background:var(--green-bg);color:#08674b;text-align:center;font-weight:800}
+.receipt-change strong{display:block;font-size:clamp(34px,8vw,52px);overflow-wrap:anywhere;line-height:1.12;margin-top:5px}
+.receipt-totals{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin:12px 0}
+.receipt-totals>div{padding:8px 10px;background:var(--bg);border-radius:8px}
+.receipt-totals dt{font-size:12px;color:var(--muted)}
+.receipt-totals dd{margin:3px 0 0;font-weight:800;overflow-wrap:anywhere}
+.held-error{margin:8px 16px}
+.held-line{min-width:0;overflow-wrap:anywhere}
+.held-line small{display:block;color:var(--muted)}
 .batch-dialog{width:min(94vw,580px)}
 .batch-dialog input[type=file]{max-width:100%}
 .batch-list{max-height:32dvh;overflow:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:8px}

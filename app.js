@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -69,6 +69,9 @@ function seed() {
 }
 
 const cart = new Map();
+let receipt = null;
+let recalledOrder = null;
+const holdStatuses = ['held', 'completed', 'discarded', 'withdrawn'];
 let state;
 let view = 'pos';
 let filter = '';
@@ -135,15 +138,17 @@ async function mutate(action, change, success, afterSave, onError = notify) {
       const before = structuredClone(next.products);
       const eventsBefore = structuredClone(next.events ?? []);
       const tagsBefore = structuredClone(next.tagCatalog ?? []);
+      const holdsBefore = structuredClone(next.heldOrders ?? []);
       const effect = change(next);
       const products = recordChanges(before, next.products);
       const events = recordChanges(eventsBefore, next.events ?? []);
       const tagChanges = recordChanges(tagsBefore, next.tagCatalog ?? []);
+      const holdChanges = recordChanges(holdsBefore, next.heldOrders ?? []);
       const productOrder = productOrderChange(before, next.products);
-      if (products.length || events.length || tagChanges.length || productOrder || effect?.checkoutId || effect?.saleChange) {
+      if (products.length || events.length || tagChanges.length || holdChanges.length || productOrder || effect?.checkoutId || effect?.saleChange) {
         (next.audit ??= []).unshift({
           id: uid(), at: new Date().toISOString(), action, operator: byId('audit-operator').value.trim(),
-          products, events, tagChanges, productOrder, ...effect,
+          products, events, tagChanges, holdChanges, productOrder, ...effect,
         });
       }
       try {
@@ -205,9 +210,10 @@ function setCartQuantity(id, quantity) {
     renderPOS();
     return;
   }
+  receipt = null;
   if (quantity > 0) cart.set(id, quantity);
   else cart.delete(id);
-  if (!cart.size) byId('cash').value = '';
+  if (!cart.size) clearCart();
   renderPOS();
 }
 
@@ -357,8 +363,10 @@ function renderPOS() {
         el('div', { class: 'stepper' }, minus, count, plus));
     }));
     if (!current.lines.length) byId('cart-lines').append(empty('shopping-bag', '購物車是空的', '點選左側或上方商品開始點單'));
-    byId('cart-jump').hidden = !current.count;
-    $('#cart-jump span').textContent = '結帳 · ' + current.count + ' 件 · ' + money(current.total);
+    byId('cart-jump').hidden = !current.count && !receipt;
+    $('#cart-jump span').textContent = receipt ? '結帳完成' : '結帳 · ' + current.count + ' 件 · ' + money(current.total);
+    renderCheckoutResult();
+    refreshHeldOrders();
     byId('total').textContent = money(current.total);
     renderCash(current);
   });
@@ -381,12 +389,15 @@ function renderCash(current = order(state.products)) {
   byId('cart-warning').hidden = !warning;
   byId('cart-warning').textContent = warning ? '購物車含已移除或需更新的商品。請調整品項後再結帳。' : '';
   byId('pay').disabled = !writable || busy || !current.count || !current.valid || input.value === '' || short;
+  byId('hold-cart').disabled = !writable || busy || !current.count || !current.valid;
   $('#cash-presets').querySelectorAll('button').forEach((preset) => { preset.disabled = !current.count; });
   byId('cash-keypad').querySelectorAll('button').forEach((key) => { key.disabled = !current.count; });
 }
 
 function clearCart() {
   cart.clear();
+  recalledOrder = null;
+  receipt = null;
   byId('cash').value = '';
   byId('checkout-error').hidden = true;
 }
@@ -444,13 +455,119 @@ function placeCheckout() {
 compactCheckout.addEventListener('change', placeCheckout);
 placeCheckout();
 byId('cart-jump').onclick = () => { if (!checkoutSheet.open) checkoutSheet.showModal(); };
-byId('checkout-close').onclick = () => checkoutSheet.close();
+function renderCheckoutResult() {
+  const completed = Boolean(receipt);
+  byId('cart-heading').textContent = completed ? '結帳完成' : '結帳明細';
+  for (const id of ['cart-count', 'clear-cart', 'cart-lines', 'checkout-payment']) byId(id).hidden = completed;
+  byId('checkout-result').hidden = !completed;
+  if (receipt) {
+    byId('receipt-total').textContent = money(receipt.total);
+    byId('receipt-cash').textContent = money(receipt.cash);
+    byId('receipt-change').textContent = money(receipt.cash - receipt.total);
+  }
+}
+
+function nextSale() {
+  receipt = null;
+  if (checkoutSheet.open) checkoutSheet.close();
+  renderPOS();
+}
+
+byId('checkout-close').onclick = nextSale;
+byId('next-sale').onclick = nextSale;
+checkoutSheet.addEventListener('cancel', (event) => {
+  if (!receipt) return;
+  event.preventDefault();
+  nextSale();
+});
 byId('clear-cart').onclick = async () => {
   if (await confirmAction('清空購物車？', '目前選購的品項及實收金額將清除。', '清空購物車')) {
     clearCart();
     renderPOS();
   }
 };
+
+const heldDialog = byId('held-orders');
+
+function recallCart(items, saved = null) {
+  clearCart();
+  for (const { id, quantity } of items) cart.set(id, quantity);
+  recalledOrder = saved;
+}
+
+function ensureHeldOrder(data, original) {
+  const current = productBy(data.heldOrders ?? [], original.id);
+  if (!current || current.status !== 'held' || JSON.stringify(current.items) !== JSON.stringify(original.items)) {
+    throw new Error('這筆暫掛單已變動，請重新叫回。');
+  }
+  return current;
+}
+
+function refreshHeldOrders() {
+  const pending = (state.heldOrders ?? []).filter((item) => item.status === 'held' && item.id !== recalledOrder?.id);
+  byId('held-open').hidden = !pending.length;
+  byId('held-open').textContent = '暫掛單 ' + number.format(pending.length);
+  if (!heldDialog.open) return;
+  byId('held-warning').hidden = !cart.size;
+  byId('held-list').replaceChildren(...pending.map((saved) => {
+    const title = saved.items.map(({ id, quantity }) => (productBy(state.products, id)?.name ?? '已移除商品') + ' × ' + quantity).join('、');
+    const recall = button('叫回', () => {
+      if (cart.size || busy) return;
+      recallCart(saved.items, saved);
+      heldDialog.close();
+      renderPOS();
+      if (compactCheckout.matches) checkoutSheet.showModal();
+    }, 'button primary');
+    recall.disabled = Boolean(cart.size) || busy;
+    return el('div', { class: 'inventory-row' }, el('div', { class: 'held-line' }, el('strong', {}, title),
+      el('small', {}, new Date(saved.at).toLocaleString('zh-TW'))), el('div', { class: 'action-group' }, recall,
+      button('刪除', () => discardHold(saved), 'button')));
+  }));
+  if (!pending.length) byId('held-list').append(empty('shopping-bag', '目前沒有暫掛單'));
+}
+
+function checkoutError(message) {
+  const error = byId('checkout-error');
+  error.textContent = message;
+  error.hidden = false;
+}
+
+byId('held-open').onclick = () => {
+  byId('held-error').hidden = true;
+  heldDialog.showModal();
+  refreshHeldOrders();
+  icons();
+};
+
+byId('hold-cart').onclick = () => {
+  const original = recalledOrder;
+  const draft = order(state.products);
+  const items = draft.lines.map(({ item, quantity }) => ({ id: item.id, quantity }));
+  if (!draft.count || !draft.valid) return;
+  const name = '暫掛單 · ' + draft.lines[0].item.name;
+  byId('checkout-error').hidden = true;
+  byId('hold-cart').disabled = true;
+  mutate('暫掛購物車', (next) => {
+    const latest = order(next.products);
+    if (!latest.valid || JSON.stringify([...cart]) !== JSON.stringify(items.map(({ id, quantity }) => [id, quantity]))) {
+      throw new Error('購物車內容已變動，請確認後再暫掛。');
+    }
+    if (original) Object.assign(ensureHeldOrder(next, original), { name, items });
+    else (next.heldOrders ??= []).unshift({ id: uid(), name, at: new Date().toISOString(), items, status: 'held' });
+  }, '已暫掛購物車。', () => {
+    clearCart();
+    if (checkoutSheet.open) checkoutSheet.close();
+  }, checkoutError);
+};
+
+async function discardHold(saved) {
+  if (!await confirmAction('刪除暫掛單？', saved.name, '確認刪除')) return;
+  mutate('刪除暫掛單', (next) => { ensureHeldOrder(next, saved).status = 'discarded'; },
+    '已刪除暫掛單。', undefined, (message) => {
+      byId('held-error').textContent = message;
+      byId('held-error').hidden = false;
+    });
+}
 
 // Allocate each line's actual revenue by component list value, to whole NT dollars.
 function allocate(item, quantity, products) {
@@ -473,6 +590,7 @@ function allocate(item, quantity, products) {
 byId('pay').onclick = () => {
   const cash = Number(byId('cash').value);
   const before = order(state.products);
+  const recalled = recalledOrder;
   const eventId = activeEvent(state)?.id;
   byId('checkout-error').hidden = true;
   const snapshot = ({ lines }) => JSON.stringify(lines.map(({ item, quantity }) => [item.id, item.price, item.recipe, quantity]));
@@ -483,6 +601,7 @@ byId('pay').onclick = () => {
     if (!current.count || !current.valid || snapshot(current) !== snapshot(before) || cash < current.total) {
       throw new Error('商品、價格或套組內容已變動，請確認後再結帳。');
     }
+    if (recalled) ensureHeldOrder(next, recalled).status = 'completed';
     const lines = current.lines.map(({ item, quantity }) => ({
       id: item.id, name: item.name, price: item.price, quantity,
       components: allocate(item, quantity, next.products),
@@ -497,14 +616,12 @@ byId('pay').onclick = () => {
     const id = uid();
     next.sales.unshift({ id, at: new Date().toISOString(), cash, total: current.total, lines, bonusUsed, eventId });
     return { checkoutId: id };
-  }, '結帳完成，應找零 ' + money(cash - before.total), () => {
+  }, '', () => {
     clearCart();
-    if (checkoutSheet.open) checkoutSheet.close();
-  }, (message) => {
-    const error = byId('checkout-error');
-    error.textContent = message;
-    error.hidden = false;
-  });
+    receipt = { total: before.total, cash };
+    renderCheckoutResult();
+    byId('next-sale').focus({ preventScroll: true });
+  }, checkoutError);
 };
 
 function receiptSummary(received, initial) {
@@ -1253,6 +1370,7 @@ function parseBackup(backup) {
   const events = index(data.events === undefined ? [] : data.events);
   const tags = index(data.tagCatalog === undefined ? [] : data.tagCatalog);
   const audit = index(data.audit === undefined ? [] : data.audit);
+  const holds = index(data.heldOrders === undefined ? [] : data.heldOrders);
   const single = (key) => products.get(key)?.type === 'single';
   const part = (entry) => object(entry) && single(entry.id) && positive(entry.quantity);
   const image = (value) => text(value) && (value === '' || Object.values(demo).includes(value) ||
@@ -1267,6 +1385,9 @@ function parseBackup(backup) {
     damagedOrSampleCount: count, reconciliation };
   const eventFields = { name: text, opening: count, at: date, close, archived: productFields.archived };
   const tagFields = { name: text, work: productFields.work, groups: (value) => list(value, text), archived: productFields.archived };
+  const holdFields = { name: text, at: date, status: (value) => holdStatuses.includes(value),
+    items: (value) => list(value, (item) => object(item) && products.has(item.id) && positive(item.quantity)) &&
+      value.length > 0 && new Set(value.map(({ id }) => id)).size === value.length };
   const knownFields = (record, fields) => Object.keys(record).every((key) => key === 'id' ||
     (Object.hasOwn(fields, key) && fields[key](record[key])));
   const patches = (changes, records, fields) => list(changes, (entry) => object(entry) && records.has(entry.id) &&
@@ -1294,10 +1415,14 @@ function parseBackup(backup) {
     const issued = new Set(sale.lines.flatMap((line) => line.components.map(({ id }) => id)));
     check((sale.bonusUsed ?? []).every((entry) => issued.has(entry.id)));
   }
+  for (const hold of holds.values()) {
+    check(knownFields(hold, holdFields) && text(hold.name) && date(hold.at) && holdFields.status(hold.status) && holdFields.items(hold.items));
+  }
   for (const entry of audit.values()) {
     check(date(entry.at) && text(entry.action) && optional(entry.operator, text));
     check(patches(entry.products, products, productFields) && optional(entry.events, (value) => patches(value, events, eventFields)) &&
-      optional(entry.tagChanges, (value) => patches(value, tags, tagFields)));
+      optional(entry.tagChanges, (value) => patches(value, tags, tagFields)) &&
+      optional(entry.holdChanges, (value) => patches(value, holds, holdFields)));
     check(optional(entry.checkoutId, (key) => sales.has(key)) && optional(entry.reverses, (key) => key !== entry.id && audit.has(key)));
     check(optional(entry.saleChange, (change) => object(change) && sales.has(change.id) && optional(change.before, date) && optional(change.after, date)));
     check(optional(entry.productOrder, (order) => object(order) && list(order.before, (key) => products.has(key)) &&
@@ -1663,6 +1788,25 @@ function reverseTagChanges(next, changes) {
   if (new Set(keys).size !== keys.length) throw new Error('撤回後會有同名標籤，請先調整相關標籤。');
 }
 
+function reverseHolds(next, changes) {
+  let restoredCart;
+  for (const { id, created, fields } of changes) {
+    const saved = productBy(next.heldOrders ?? [], id);
+    if (!saved || saved.status === 'completed' || id === recalledOrder?.id ||
+        fields.some(({ key, after }) => JSON.stringify(saved[key]) !== JSON.stringify(after))) {
+      throw new Error('暫掛單已有後續變更，或正在結帳。');
+    }
+    if (created) {
+      if (cart.size) throw new Error('請先處理目前的購物車，再撤回暫掛。');
+      saved.status = 'withdrawn';
+      restoredCart = saved.items;
+      continue;
+    }
+    for (const { key, before } of fields) saved[key] = structuredClone(before);
+  }
+  return restoredCart;
+}
+
 async function reverseAudit(entry) {
   if (entry.checkoutId) {
     const sale = state.sales.find(({ id }) => id === entry.checkoutId);
@@ -1673,6 +1817,7 @@ async function reverseAudit(entry) {
     ? '將恢復或作廢原交易，並調整帳面收入與庫存。請同步處理實收現金。'
     : auditTitle(entry);
   if (!await confirmAction('撤回這筆操作？', message, '確認撤回')) return;
+  let restoredCart;
   mutate(entry.action, (next) => {
     if (reversedEntries(next.audit ?? []).has(entry.id)) throw new Error('這筆操作已撤回。');
     const effect = { reverses: entry.id };
@@ -1685,9 +1830,15 @@ async function reverseAudit(entry) {
       if (entry.products.length || entry.productOrder) reverseProducts(next, entry);
       reverseEventChanges(next, entry.events ?? []);
       reverseTagChanges(next, entry.tagChanges ?? []);
+      restoredCart = reverseHolds(next, entry.holdChanges ?? []);
     }
     return effect;
-  }, '已撤回操作並新增紀錄');
+  }, '已撤回操作並新增紀錄', () => {
+    if (!restoredCart) return;
+    recallCart(restoredCart);
+    $('[data-view="pos"]').click();
+    if (compactCheckout.matches) checkoutSheet.showModal();
+  });
 }
 
 function auditTitle(entry) {
@@ -1731,6 +1882,7 @@ function renderAudit() {
         original && el('small', { class: 'reconcile-note' }, '對應操作 · ' + auditTitle(original) + ' · ' + new Date(original.at).toLocaleString('zh-TW')),
         details.length > 0 && el('details', {}, el('summary', {}, details.length + ' 項商品'), el('ul', {}, ...details)),
         entry.tagChanges?.length > 0 && el('small', { class: 'reconcile-note' }, entry.tagChanges.map(({ name }) => name).join('、')),
+        entry.holdChanges?.length > 0 && el('small', { class: 'reconcile-note' }, entry.holdChanges.map(({ name }) => name).join('、')),
         entry.productOrder && el('small', { class: 'reconcile-note' }, '商品順序已變更')),
       reversedLabel ? el('span', { class: 'muted' }, '已撤回') : button('撤回', () => reverseAudit(entry), 'button'));
   }));
@@ -1803,6 +1955,7 @@ function render() {
 document.querySelectorAll('[data-view]').forEach((control) => {
   control.onclick = () => {
     view = control.dataset.view;
+    if (view !== 'pos') receipt = null;
     for (const node of document.querySelectorAll('[data-view]')) {
       const active = node === control;
       byId(node.dataset.view).hidden = !active;
