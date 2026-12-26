@@ -1,10 +1,11 @@
 'use strict';
 
 const PREFIX = 'doujin-pos-shell-';
-const VERSION = '1.6.4';
+const VERSION = '1.6.5';
 const CACHE = PREFIX + VERSION;
 const SHELL = [
   './index.html', './manifest.json', './styles.css?v=' + VERSION, './app.js?v=' + VERSION,
+  './assets/blue-archive-students.js?v=' + VERSION,
   './assets/lucide.min.js', './assets/icon-192.png', './assets/icon-512.png',
   './assets/moonlit.webp', './assets/astral.webp', './assets/stand.webp', './assets/bundle.webp',
 ];
@@ -14,7 +15,7 @@ async function installShell() {
   const cache = await caches.open(CACHE);
   await cache.addAll(SHELL.map((path) => new Request(path, { cache: 'reload' })));
   const index = await (await cache.match('./index.html')).text();
-  if (!index.includes('app.js?v=' + VERSION + '"') || !index.includes('styles.css?v=' + VERSION + '"')) {
+  if (['app.js', 'styles.css', 'assets/blue-archive-students.js'].some((path) => !index.includes(path + '?v=' + VERSION + '"'))) {
     throw new Error('The deployed page does not match the offline shell version.');
   }
   await self.skipWaiting();

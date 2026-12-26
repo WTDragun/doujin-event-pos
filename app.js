@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.4';
+const VERSION = '1.6.5';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -14,7 +14,6 @@ const schoolLabels = new Map([
   ['高地人鐵道學園', '高地人'], ['狂獵藝術學院', '狂獵'], ['奧德賽海洋學園', '奧德賽'], ['克洛盧斯學園', '克洛盧斯'],
 ]);
 const schoolsByShortName = new Map([...schoolLabels].map(([school, shortName]) => [shortName, school]));
-const abydosTags = new Set(['星野', '小鳥遊星野', '白子', '砂狼白子', '白子*terror', '砂狼白子*terror']);
 const workGroups = new Map([
   ['Hololive', ['0期生', '1期生', '2期生', '3期生', '4期生', '5期生', '6期生', 'GAMERS', 'DEV_IS',
     'EN 1期生', 'EN 2期生', 'EN 3期生', 'EN 4期生', 'ID 1期生', 'ID 2期生', 'ID 3期生', '畢業生']],
@@ -35,6 +34,15 @@ const icons = () => window.lucide?.createIcons({ root: document.body });
 const number = new Intl.NumberFormat('zh-TW');
 const money = (value) => 'NT$ ' + number.format(value);
 const searchKey = (value) => value.normalize('NFKC').toLocaleLowerCase();
+const studentKey = (value) => searchKey(value).replace(/\s+/g, '').replace(/^#/, '').replace(/\([^()]*\)$/, '');
+const studentSchools = new Map();
+for (const [school, names] of Object.entries(blueArchiveStudentNames)) {
+  for (const name of names) {
+    const key = studentKey(name);
+    // A name shared by students from different schools needs an explicit tag group.
+    studentSchools.set(key, studentSchools.has(key) && studentSchools.get(key) !== school ? '' : school);
+  }
+}
 const integer = (value, max = LIMIT) => Number.isInteger(value) && value >= 0 && value <= max;
 const sum = (values) => values.reduce((total, value) => total + value, 0);
 const productBy = (products, id) => products.find((product) => product.id === id);
@@ -266,21 +274,25 @@ function groupsFor(work, tags) {
   return [...new Set([...(workGroups.get(work) ?? []), ...saved])];
 }
 
-function inferredSchool(tag, productWork) {
+function classifiedTag(tag, productWork) {
   const work = tag.work || productWork;
-  if (tag.groups.length || (work && work !== '蔚藍檔案')) return '';
-  const names = searchKey(tag.name).split(/[、,;|/\n]/);
-  return names.some((name) => abydosTags.has(name.replace(/\s+/g, '').replace(/^#/, '').replace(/\([^()]*\)$/, '')))
-    ? '阿拜多斯高中' : '';
+  if (tag.groups.length) return tag;
+  const names = searchKey(tag.name).split(/[、,;|/\r\n]/).map(studentKey).filter(Boolean);
+  const labelKey = (group) => searchKey(group).replace(/\s+/g, '');
+  const findNamedGroups = (work) => workGroups.get(work).filter((group) =>
+    names.includes(labelKey(group)) || names.includes(labelKey(groupLabel(work, group))));
+  if (work && work !== '蔚藍檔案') {
+    const groups = findNamedGroups(work);
+    return groups.length ? { ...tag, work, groups } : tag;
+  }
+  const groups = [...new Set([...findNamedGroups('蔚藍檔案'), ...names.map((name) => studentSchools.get(name))].filter(Boolean))];
+  return groups.length ? { ...tag, work: '蔚藍檔案', groups } : tag;
 }
 
 function productTags(item, definitions) {
   const tags = (item.tagIds ?? []).map((id) => definitions.get(id)).filter(Boolean);
   const legacy = (item.tags ?? []).map((name) => ({ id: 'legacy:' + searchKey(name), name, groups: [] }));
-  return [...tags, ...legacy].map((tag) => {
-    const school = inferredSchool(tag, item.work);
-    return school ? { ...tag, work: '蔚藍檔案', groups: [school] } : tag;
-  });
+  return [...tags, ...legacy].map((tag) => classifiedTag(tag, item.work));
 }
 
 function filterButtons(container, options, selected, onChange, label = (option) => option) {
@@ -308,7 +320,7 @@ function renderPOS() {
     const tagSelect = byId('tag-filter');
     const tagKey = (tag) => searchKey(tag.name.trim().replace(/^[#＃]\s*/, ''));
     const tags = new Map(items.flatMap(({ tags }) => tags.map((tag) => [tagKey(tag), tag.name])).filter(([key]) => key));
-    if (!tags.has(tagFilter)) tagFilter = '';
+    if (tagFilter && !inWork.some(({ tags }) => tags.some((tag) => tagKey(tag) === tagFilter))) tagFilter = '';
     tagSelect.replaceChildren(el('option', { value: '' }, '所有標籤'), ...[...tags]
       .sort((first, second) => first[1].localeCompare(second[1], 'zh-TW'))
       .map(([id, label]) => el('option', { value: id }, label)));
@@ -872,8 +884,9 @@ function prepareTagEditor(tag = null) {
   tagName.value = tag?.name ?? '';
   selectOptions(tagWork, [...workGroups.keys()], '通用標籤', tag?.work ?? fields.work.value);
   extraGroups.value = '';
-  const school = tag && tagWork.value === '蔚藍檔案' ? inferredSchool(tag, tagWork.value) : '';
-  showTagGroups(school ? [school] : tag?.groups);
+  const classified = tag ? classifiedTag(tag, fields.work.value) : null;
+  if (classified?.work) tagWork.value = classified.work;
+  showTagGroups(classified?.groups);
 }
 
 editorTagSelect.onchange = () => {
