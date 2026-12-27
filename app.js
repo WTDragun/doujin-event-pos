@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.8';
+const VERSION = '1.6.9';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -14,9 +14,18 @@ const schoolLabels = new Map([
   ['高地人鐵道學園', '高地人'], ['狂獵藝術學院', '狂獵'], ['奧德賽海洋學園', '奧德賽'], ['克洛盧斯學園', '克洛盧斯'],
 ]);
 const schoolsByShortName = new Map([...schoolLabels].map(([school, shortName]) => [shortName, school]));
+const devisGroups = ['ReGLOSS', 'FLOW GLOW'];
+const hololiveBranches = new Map([
+  ['EN', ['EN1', 'EN2', 'EN3', 'EN4']],
+  ['JP', ['JP0', 'JP1', 'JP2', 'JP3', 'JP4', 'JP5', 'JP6', 'GAMERS', 'DEV_IS', ...devisGroups]],
+  ['ID', ['ID1', 'ID2', 'ID3']],
+]);
+const hololiveBranchByGroup = new Map([...hololiveBranches].flatMap(([branch, groups]) =>
+  [branch, ...groups].map((group) => [group, branch])));
+const hololiveGroups = [...hololiveBranchByGroup.keys(), '畢業生'];
+const hololiveGroupNames = new Map(hololiveGroups.map((group) => [group.toLowerCase().replace(/\s+/g, ''), group]));
 const workGroups = new Map([
-  ['Hololive', ['0期生', '1期生', '2期生', '3期生', '4期生', '5期生', '6期生', 'GAMERS', 'DEV_IS',
-    'EN 1期生', 'EN 2期生', 'EN 3期生', 'EN 4期生', 'ID 1期生', 'ID 2期生', 'ID 3期生', '畢業生']],
+  ['Hololive', hololiveGroups],
   ['Pokemon', ['訓練家', ...['一般', '火', '水', '電', '草', '冰', '格鬥', '毒', '地面', '飛行', '超能力', '蟲',
     '岩石', '幽靈', '龍', '惡', '鋼', '妖精'].map((type) => type + '屬性')]],
   ['蔚藍檔案', [...schoolLabels.keys()]],
@@ -86,6 +95,7 @@ let state;
 let view = 'pos';
 let filter = '';
 let workFilter = '';
+let hololiveBranch = '';
 let groupFilters = [];
 let tagFilter = '';
 let reportFilter;
@@ -260,6 +270,11 @@ const availableTags = (data) => (data.tagCatalog ?? []).filter((tag) => !tag.arc
 const activeTagMap = (data) => new Map(availableTags(data).map((tag) => [tag.id, tag]));
 
 function groupKey(work, group) {
+  if (work === 'Hololive') {
+    const key = searchKey(group).replace(/\s+/g, '');
+    const generation = key.replace(/^(\d+)期生?$/, 'jp$1').replace(/^(en|jp|id)(\d+)期生?$/, '$1$2');
+    return hololiveGroupNames.get(generation) ?? (key === 'devis' ? 'DEV_IS' : group);
+  }
   if (work === '蔚藍檔案') return schoolsByShortName.get(group) ?? group;
   return work === 'Pokemon' && workGroups.get(work).includes(group + '屬性') ? group + '屬性' : group;
 }
@@ -276,9 +291,18 @@ function groupsFor(work, tags) {
 
 function classifiedTag(tag, productWork) {
   const work = tag.work || productWork;
-  if (tag.groups.length) return tag;
   const names = searchKey(tag.name).split(/[、,;|/\r\n]/).map(studentKey).filter(Boolean);
   const labelKey = (group) => searchKey(group).replace(/\s+/g, '');
+  if (work === 'Hololive') {
+    const groups = [...new Set(names.map((name) => groupKey(work, name)).filter((group) => hololiveGroups.includes(group)))];
+    if (tag.groups.length) {
+      const unitGroups = groups.filter((group) => devisGroups.includes(group));
+      return unitGroups.length && tag.groups.some((group) => groupKey(work, group) === 'DEV_IS')
+        ? { ...tag, work, groups: [...new Set([...tag.groups, ...unitGroups])] } : tag;
+    }
+    return groups.length ? { ...tag, work, groups } : tag;
+  }
+  if (tag.groups.length) return tag;
   const findNamedGroups = (work) => workGroups.get(work).filter((group) =>
     names.includes(labelKey(group)) || names.includes(labelKey(groupLabel(work, group))));
   if (work && work !== '蔚藍檔案') {
@@ -307,12 +331,24 @@ function renderPOS() {
     const event = activeEvent(state);
     byId('pos-event').textContent = event ? '場次 · ' + event.name : '尚未開場';
     const definitions = activeTagMap(state);
-    const groupOptions = groupsFor(workFilter, [...definitions.values()]);
+    const hololive = workFilter === 'Hololive';
+    const items = active.map((item) => ({ item, tags: productTags(item, definitions) }));
+    const workGroupsOf = (tags) => tags.filter((tag) => tag.work === workFilter)
+      .flatMap((tag) => tag.groups.map((group) => groupKey(tag.work, group)));
+    const inBranch = hololiveBranch ? items.filter(({ tags }) => workGroupsOf(tags).some((group) =>
+      hololiveBranchByGroup.get(group) === hololiveBranch)) : items;
+    const availableGroups = groupsFor(workFilter, [...definitions.values()]);
+    const branchGroups = hololiveBranch ? new Set(inBranch.flatMap(({ tags }) => workGroupsOf(tags))) : null;
+    const groupOptions = hololive ? [...(hololiveBranches.get(hololiveBranch) ?? []), '畢業生',
+      ...availableGroups.filter((group) => group !== '畢業生' && !hololiveBranchByGroup.has(group) &&
+        (!branchGroups || branchGroups.has(group)))] : availableGroups;
     groupFilters = groupFilters.filter((group) => groupOptions.includes(group));
     const matchesGroups = (tag) => tag.work === workFilter && groupFilters.every((group) =>
-      tag.groups.some((entry) => groupKey(tag.work, entry) === group));
-    const items = active.map((item) => ({ item, tags: productTags(item, definitions) }));
-    const inWork = items.filter(({ item, tags }) => {
+      tag.groups.some((entry) => {
+        const key = groupKey(tag.work, entry);
+        return key === group || (hololive && group === 'DEV_IS' && devisGroups.includes(key));
+      }));
+    const inWork = inBranch.filter(({ item, tags }) => {
       if (!workFilter) return true;
       if (groupFilters.length) return tags.some(matchesGroups);
       return item.work === workFilter || tags.some((tag) => tag.work === workFilter);
@@ -340,8 +376,16 @@ function renderPOS() {
     });
     const current = order(state.products);
     filterButtons('work-filters', [...workGroups.keys()], workFilter ? [workFilter] : [], (work) => {
-      if (workFilter !== work) groupFilters = [];
+      if (workFilter !== work) {
+        hololiveBranch = '';
+        groupFilters = [];
+      }
       workFilter = work;
+    });
+    byId('hololive-branch-row').hidden = !hololive;
+    if (hololive) filterButtons('hololive-branches', [...hololiveBranches.keys()], hololiveBranch ? [hololiveBranch] : [], (branch) => {
+      hololiveBranch = branch;
+      groupFilters = [];
     });
     byId('group-filter-row').hidden = !workFilter || !groupOptions.length;
     filterButtons('group-filters', groupOptions, groupFilters, (group) => {
@@ -403,6 +447,7 @@ byId('tag-filter').onchange = ({ target }) => {
   if (tagFilter) {
     filter = '';
     workFilter = '';
+    hololiveBranch = '';
     groupFilters = [];
     byId('product-search').value = '';
   }
@@ -2153,6 +2198,7 @@ function resetWorkspaceView() {
   clearCart();
   filter = '';
   workFilter = '';
+  hololiveBranch = '';
   groupFilters = [];
   tagFilter = '';
   reportFilter = undefined;
