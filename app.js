@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.7';
+const VERSION = '1.6.8';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -353,26 +353,19 @@ function renderPOS() {
     byId('kind-filter-row').hidden = !kindOptions.length;
     filterButtons('filters', kindOptions, filter ? [filter] : [], (kind) => { filter = kind; });
     byId('product-count').textContent = shown.length + ' 項商品';
-    byId('products').replaceChildren(...shown.map(({ item, tags }) => {
+    byId('products').replaceChildren(...shown.map(({ item }) => {
       const addable = sellable(item, state.products);
-      const stock = addable ? bookStock(item, state.products) : 0;
-      const unit = item.type === 'bundle' ? ' 組' : ' 件';
-      const stockLabel = !addable ? '商品需更新' : number.format(stock) + unit;
       const quantity = cart.get(item.id) || 0;
+      const price = '$' + number.format(item.price);
+      const label = item.name + '，' + money(item.price) + (quantity ? '，已選 ' + quantity : '');
       const add = el('button', { class: 'product-main', type: 'button', disabled: !addable, 'data-focus-key': 'add-' + item.id,
-        'aria-label': item.name + '，' + money(item.price) + '，' + stockLabel,
-        onclick: () => adjustCart(item.id, 1) },
+        'aria-label': addable ? label : label + '，商品需更新', onclick: () => adjustCart(item.id, 1) },
       photo(item, 'product-photo'), el('div', { class: 'product-info' },
-        el('span', { class: 'category' }, [productKind(item), item.work].filter(Boolean).join(' · ') || (item.type === 'bundle' ? '套組' : '')),
-        el('strong', { class: 'product-name' }, item.name),
-        tags.length > 0 && el('span', { class: 'product-tags' }, tags.map(({ name }) => '#' + name).join(' ')),
-        el('span', { class: 'product-bottom' }, el('strong', { class: 'price' }, money(item.price)),
-          quantity > 0 && el('span', { class: 'quantity-tag' }, '已選 ' + quantity))));
+        el('strong', { class: 'product-name' }, item.name), el('span', { class: 'price' }, price)));
       const minus = focusKey(button(null, () => adjustCart(item.id, -1), 'icon-button subtract', 'minus'), 'remove-' + item.id);
       minus.setAttribute('aria-label', '減少一件 ' + item.name);
-      minus.disabled = !quantity;
-      return el('article', { class: 'product' + (quantity ? ' picked' : '') },
-        add, el('span', { class: 'stock-badge' + (stock <= 0 ? ' uncounted' : stock <= 5 ? ' low' : '') }, stockLabel), minus);
+      minus.hidden = !quantity;
+      return el('article', { class: 'product' + (quantity ? ' picked' : '') }, add, minus);
     }));
     if (!shown.length) byId('products').append(empty('package-open', '沒有符合的商品'));
     byId('cart-count').textContent = current.count;
