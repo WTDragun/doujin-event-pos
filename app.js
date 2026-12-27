@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.5';
+const VERSION = '1.6.6';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -482,9 +482,10 @@ byId('cash-keypad').replaceChildren(...cashKeys.map((key) => {
   if (key === '倒退') control.setAttribute('aria-label', '刪除最後一位');
   return control;
 }));
-const compactCheckout = matchMedia('(max-width: 650px)');
+const compactCheckout = matchMedia('(max-width: 650px), (max-width: 1400px) and (any-pointer: coarse)');
 const checkoutSheet = byId('checkout-sheet');
 function placeCheckout() {
+  byId('pos').classList.toggle('sheet-checkout', compactCheckout.matches);
   if (compactCheckout.matches) checkoutSheet.append(byId('checkout'));
   else {
     if (checkoutSheet.open) checkoutSheet.close();
