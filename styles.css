@@ -61,6 +61,17 @@ dialog{position:fixed;inset:0;border:1px solid var(--line);border-radius:16px;wi
 .cash-key:active:not(:disabled){background:#dbd7fb}
 .checkout .cart-lines{min-height:80px;max-height:min(23vh,230px)}
 #checkout-sheet{inset:auto 0 0;width:100%;max-width:none;max-height:96dvh;margin:0;border-radius:18px 18px 0 0;border-bottom:0;overscroll-behavior:contain}
+.tablet-navigation{--rail:0px;--bar:50px}
+.tablet-navigation .topbar{z-index:4;padding-inline:14px}
+.tablet-navigation .top-store{display:none}
+.tablet-navigation .sidebar{inset:var(--bar) auto 0 0;z-index:4;width:min(260px,85vw);height:auto;padding:12px;display:flex;overflow:auto;border-right:1px solid var(--line);border-bottom:0}
+.tablet-navigation .sidebar .brand{display:none}
+.tablet-navigation .sidebar nav{display:grid;gap:7px}
+.tablet-navigation .sidebar .nav-button{justify-content:flex-start;min-height:48px;padding-inline:13px;gap:12px}
+.tablet-navigation main{padding-top:22px}
+#sidebar-backdrop{position:fixed;inset:var(--bar) 0 0;z-index:3;background:#17133445;touch-action:none}
+body:has(#sidebar-backdrop:not([hidden])){overflow:hidden}
+
 .pos-layout.sheet-checkout{grid-template-columns:minmax(0,1fr)}
 main:has(.sheet-checkout:not([hidden])){padding-bottom:max(78px,calc(68px + env(safe-area-inset-bottom)))}
 .sheet-checkout #cart-jump:not([hidden]){position:fixed;display:flex;z-index:2;bottom:max(10px,env(safe-area-inset-bottom));left:calc(var(--rail) + 10px);right:10px;width:calc(100% - var(--rail) - 20px);box-shadow:0 4px 18px #4035af45}

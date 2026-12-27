@@ -2,7 +2,7 @@
 
 const KEY = 'doujin-pos-v1';
 const OPERATOR_KEY = 'doujin-pos-operator';
-const VERSION = '1.6.6';
+const VERSION = '1.6.7';
 const BACKUP_FORMAT = 'doujin-pos-backup';
 const LIMIT = 999999;
 const CASH_LIMIT = 999999999999;
@@ -482,7 +482,8 @@ byId('cash-keypad').replaceChildren(...cashKeys.map((key) => {
   if (key === '倒退') control.setAttribute('aria-label', '刪除最後一位');
   return control;
 }));
-const compactCheckout = matchMedia('(max-width: 650px), (max-width: 1400px) and (any-pointer: coarse)');
+const tabletWidth = '(max-width: 1400px) and (any-pointer: coarse)';
+const compactCheckout = matchMedia('(max-width: 650px), ' + tabletWidth);
 const checkoutSheet = byId('checkout-sheet');
 function placeCheckout() {
   byId('pos').classList.toggle('sheet-checkout', compactCheckout.matches);
@@ -2103,8 +2104,42 @@ function render() {
   if (view === 'events') renderEvents();
 }
 
+const tabletNavigation = matchMedia('(min-width: 651px) and ' + tabletWidth);
+const sidebar = byId('sidebar');
+const sidebarToggle = byId('sidebar-toggle');
+const sidebarBackdrop = byId('sidebar-backdrop');
+
+function setNavigationOpen(open) {
+  sidebarToggle.setAttribute('aria-expanded', String(open));
+  if (!open && tabletNavigation.matches && sidebar.contains(document.activeElement)) sidebarToggle.focus();
+  sidebar.hidden = tabletNavigation.matches && !open;
+  sidebarBackdrop.hidden = !open;
+}
+
+function placeNavigation() {
+  document.body.classList.toggle('tablet-navigation', tabletNavigation.matches);
+  sidebarToggle.hidden = !tabletNavigation.matches;
+  setNavigationOpen(false);
+}
+
+tabletNavigation.addEventListener('change', placeNavigation);
+placeNavigation();
+sidebarToggle.onclick = () => setNavigationOpen(sidebar.hidden);
+document.addEventListener('click', ({ target }) => {
+  if (sidebarToggle.getAttribute('aria-expanded') === 'true' && !sidebar.contains(target) && !sidebarToggle.contains(target)) {
+    setNavigationOpen(false);
+  }
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && sidebarToggle.getAttribute('aria-expanded') === 'true') {
+    event.preventDefault();
+    setNavigationOpen(false);
+  }
+});
+
 document.querySelectorAll('[data-view]').forEach((control) => {
   control.onclick = () => {
+    setNavigationOpen(false);
     view = control.dataset.view;
     if (view !== 'pos') receipt = null;
     for (const node of document.querySelectorAll('[data-view]')) {

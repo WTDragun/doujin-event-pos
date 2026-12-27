@@ -9,14 +9,24 @@
   <link rel="manifest" href="manifest.json">
   <link rel="icon" href="assets/icon-192.png">
   <link rel="apple-touch-icon" href="assets/icon-192.png">
-  <link rel="stylesheet" href="styles.css?v=1.6.6">
+  <link rel="stylesheet" href="styles.css?v=1.6.7">
   <script async src="https://cdn.tailwindcss.com/3.4.17" onload="tailwind.config={corePlugins:{preflight:false}}"></script>
   <script defer src="assets/lucide.min.js"></script>
-  <script defer src="assets/blue-archive-students.js?v=1.6.6"></script>
-  <script defer src="app.js?v=1.6.6"></script>
+  <script defer src="assets/blue-archive-students.js?v=1.6.7"></script>
+  <script defer src="app.js?v=1.6.7"></script>
 </head>
 <body>
-  <aside class="sidebar">
+  <header class="topbar">
+    <div class="top-title">
+      <button id="sidebar-toggle" type="button" class="icon-button" aria-label="主選單" aria-controls="sidebar" aria-expanded="false" hidden><i data-lucide="menu"></i></button>
+      <i class="top-store" data-lucide="store"></i><span>攤位工作台</span><small id="app-version"></small></div>
+    <div class="top-actions">
+      <button type="button" class="button compact" id="app-update" hidden>更新</button>
+      <button type="button" class="button compact" id="install" hidden><i data-lucide="download"></i>安裝</button>
+      <span class="status"><b></b><span id="offline-status">準備離線功能</span></span>
+    </div>
+  </header>
+  <aside id="sidebar" class="sidebar">
     <div class="brand"><span class="brand-icon"><i data-lucide="shopping-bag"></i></span><div><strong>Doujin<span>POS</span></strong><small>同人展攤位工作台</small></div></div>
     <nav aria-label="主選單">
       <button type="button" class="nav-button selected" data-view="pos" aria-current="page"><i data-lucide="layout-grid"></i><span>結帳</span></button>
@@ -27,14 +37,7 @@
     </nav>
     <div class="local-status"><i data-lucide="database"></i><span>資料儲存於此裝置</span></div>
   </aside>
-  <header class="topbar">
-    <div class="top-title"><i data-lucide="store"></i><span>攤位工作台</span><small id="app-version"></small></div>
-    <div class="top-actions">
-      <button type="button" class="button compact" id="app-update" hidden>更新</button>
-      <button type="button" class="button compact" id="install" hidden><i data-lucide="download"></i>安裝</button>
-      <span class="status"><b></b><span id="offline-status">準備離線功能</span></span>
-    </div>
-  </header>
+  <div id="sidebar-backdrop" aria-hidden="true" hidden></div>
   <main id="main">
     <section id="pos" class="pos-layout" aria-label="結帳">
       <div class="catalog">
